@@ -15,6 +15,6 @@ test("a missing native registry is not fabricated",()=>{
 });
 test("adapter does not replace the host journal or factory",()=>{
   let original=()=>{};const registry={acquireScope(){},mount(){}};
-  assert.equal(installOrcaBridge(registry,{setFactory:original}),undefined);
+  assert.equal(typeof installOrcaBridge(registry,{setFactory:original}),"function");
   assert.throws(()=>installOrcaBridge(null,{setFactory:original}),/required/i);
 });
