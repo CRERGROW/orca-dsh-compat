@@ -1,0 +1,43 @@
+{
+  "name": "orca-dsh-compat",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Independent compatibility plugin for running Orca 0.2.0 on DeepSeek Harness 0.4.0-rc.1.",
+  "type": "module",
+  "files": [
+    "src",
+    "cordis.patch.yml",
+    "cordis.patch.example.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./legacy-presets": "./src/legacy-presets.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.3.0",
+    "@deepseek-ai/dsh-agent-preset-registry": "0.4.0-rc.1"
+  },
+  "scripts": {
+    "test": "node --test test/adapter.test.mjs"
+  },
+  "contributors": [
+    {
+      "name": "CRERGROW",
+      "url": "https://github.com/CRERGROW"
+    },
+    {
+      "name": "DeepSeek",
+      "url": "https://github.com/deepseek-ai"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+# DSH 0.4: enable the official registry; this adaptation does not provide old presets.
+- id: agent-preset-registry
+  disabled: false
+  config:
+    default: standard
+
+- insert:
+    - id: orca-dsh-compat-bridge
+      name: orca-dsh-compat

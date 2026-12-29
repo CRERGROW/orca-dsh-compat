@@ -1,0 +1,3 @@
+# Local overlay scratch; do not ship research paths.
+- id: orca-dsh-compat-bridge
+  disabled: true
