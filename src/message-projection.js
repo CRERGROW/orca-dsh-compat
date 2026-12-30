@@ -11,6 +11,7 @@ export function committedReply(event) {
 }
 
 export function adaptCompletion(channel,event) {
+  if(event?.type!=="assistant/message") return false;
   const reply=committedReply(event);
   if(reply===null) return false;
   channel.appendChunk("assistant","assistant",reply);

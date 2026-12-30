@@ -14,6 +14,24 @@ export function legacyPresetClass(Official) {
 }
 
 /** Report the recorded preset without substituting a default or inventing a binding. */
+export async function mountTerminal(ctx,config,source,url,readiness){
+ await readiness;
+ if(!process.stdout.isTTY||!process.stdin.isTTY)return undefined;
+ if(activeTerminal)throw new Error("Another Orca terminal owns this process");
+ const token=Symbol("terminal"); activeTerminal=token;
+ try{
+  const host=createHost(ctx);
+  const readyService=ctx.get("appReady",false),loaderService=ctx.get("loader",false);
+  const io=Object.assign(createRuntime(host),{ready:async()=>{await readyService?.wait?.();await loaderService?.await();},selected:()=>host.pick()});
+  const factory=(await import("./runtime.js?native="+process.pid)).default;
+  if(typeof factory!=="function")throw new TypeError("Renderer adapter module requires a factory export");
+  runtimeTrace("IMPORTED");
+  const render=await factory(url);runtimeTrace("RENDER_READY",typeof render);
+  const stop=await Promise.resolve(render(ctx,config,io,io.selected)).catch(e=>{runtimeTrace("RENDER_ERROR",e.stack);throw e;});
+  runtimeTrace("VIEW_RETURNED",typeof stop);
+  return async()=>{try{await stop?.();}finally{if(activeTerminal===token)activeTerminal=undefined;}};
+ }catch(e){if(activeTerminal===token)activeTerminal=undefined;throw e;}
+}
 export function readRecordedPreset(registry, session) {
   return registry.presetForSession(session);
 }
@@ -52,13 +70,25 @@ export function installOrcaBridge(registry, agents, _loader, logger = console, c
   return ctx ? attachResumePreset(ctx, registry, logger) : () => {};
 }
 
-export function apply(ctx) {
-  return new Promise((resolve) => {
-    ctx.inject(["agentPresets", "agents"], (scope) => {
-      const detach = installOrcaBridge(scope.get("agentPresets"), scope.get("agents"), scope.get("loader"), console, scope);
-      scope.effect(() => detach);
-      resolve();
-    });
+export const Config={"~standard":{version:1,vendor:"orca-dsh-compat",validate(v){if(v!==undefined&&(!v||typeof v!=="object"||Array.isArray(v)))return {issues:[{message:"Options must be an object",path:[]}]};return {value:v??{}};}}};
+export function apply(ctx,config={}){
+ ctx.effect(()=>{
+  let remove=()=>{},stopped=false,terminalPromise;
+  remove=ctx.inject(["appReady"],child=>{
+   const service=child.get("appReady",false);
+   if(typeof service?.onReady!=="function")return;
+   let detach=()=>{};
+   const begin=()=>{
+    if(stopped||!process.stdout.isTTY||!process.stdin.isTTY)return;
+    terminalPromise=Promise.resolve().then(()=>attachTerminal(child,config,{}));
+    terminalPromise.catch(e=>{runtimeTrace("ATTACH_ERROR",e.stack??e);});
+    return terminalPromise;
+   };
+   detach=service.onReady(begin);
+   if(service.ready===true)begin();
+   return ()=>{try{const d=detach();if(typeof d==="function")d();}catch{}return terminalPromise;};
   });
+  return ()=>{stopped=true;try{const d=remove();if(typeof d==="function")d();}catch{}return terminalPromise;};
+ },"orca terminal");
 }
 export default { name, apply };

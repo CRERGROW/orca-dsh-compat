@@ -30,7 +30,7 @@
     "@deepseek-ai/dsh-agent-preset-registry": "0.4.0-rc.1"
   },
   "scripts": {
-    "test": "node --test test/adapter.test.mjs test/registry-import.test.mjs test/resume.test.mjs test/message-projection.test.mjs"
+    "test": "node --test test/adapter-new.test.mjs test/bridge-new.test.mjs test/registry-import.test.mjs test/resume.test.mjs test/message-projection.test.mjs test/adapter.test.mjs"
   },
   "contributors": [
     {

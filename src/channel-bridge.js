@@ -1,3 +1,4 @@
+let nativeWatch;
 import { committedReply } from "./message-projection.js";
 
 const active = new WeakSet();
@@ -25,3 +26,5 @@ export function watchChannel(channel, onCommit) {
     if(channel.ingest===ingest) { if(descriptor) Object.defineProperty(channel,"ingest",descriptor); else delete channel.ingest; }
   };
 }
+
+export function setNativeWatch(install){nativeWatch=install;}

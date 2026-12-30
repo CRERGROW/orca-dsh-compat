@@ -1,0 +1,2637 @@
+import * as channelBridge from "./channel-bridge.js";
+import {committedReply} from "./message-projection.js";
+import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, unlinkSync, appendFileSync, writeFileSync } from 'node:fs';
+import { basename, isAbsolute, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+const FACTORY_RETRY_ATTEMPTS = 50;
+const FACTORY_RETRY_DELAY_MS = 100;
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+/** Loader activation may itself be waiting for the scope being disposed. */
+async function waitUntilAborted(work, signal) {
+    if (signal.aborted)
+        return;
+    let stop = () => { };
+    const aborted = new Promise((resolve) => { stop = resolve; });
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+        await Promise.race([work, aborted]);
+    }
+    finally {
+        signal.removeEventListener('abort', stop);
+    }
+}
+/** In-process mount counter — attributes ORCA_LOG lines to one bootstrap. */
+let bootSeq = 0;
+const SLASH_COMMANDS = [
+    { name: 'help', aliases: ['h', '?'], group: '信息', description: '显示命令帮助' },
+    { name: 'model', aliases: [], group: '账号/配置', description: '切换模型（provider → 模型 → 思考强度）' },
+    { name: 'preset', aliases: [], group: '会话', description: '查看/切换 Agent 预设（下个新会话生效）' },
+    { name: 'img', aliases: ['image'], group: '输入', description: '附加本地图片（/img <路径>，可多条，随下条消息发送）' },
+    { name: 'new', aliases: ['clear'], group: '会话', description: '丢弃当前上下文，开新会话' },
+    { name: 'resume', aliases: ['sessions'], group: '会话', description: '浏览并恢复历史会话' },
+    { name: 'title', aliases: ['rename'], group: '会话', description: '查看或设置会话标题' },
+    { name: 'compact', aliases: [], group: '会话', description: '压缩上下文（可附 hint）', idleOnly: true },
+    { name: 'usage', aliases: [], group: '信息', description: '显示 token 用量明细' },
+    { name: 'yolo', aliases: [], group: '模式', description: '审批全放行开关（on/off）' },
+    { name: 'permission', aliases: [], group: '模式', description: '查看当前审批策略' },
+    { name: 'nerdfont', aliases: ['branch-icon'], group: '界面', description: '切换页脚 git 分支 Nerd Font 图标（on/off，无参切换）' },
+    { name: 'update', aliases: ['upgrade'], group: '信息', description: '检查并更新 dsh-orca 到最新版' },
+    { name: 'todo', aliases: ['todos'], group: '任务', description: '查看/编辑待办（list/add/done/undo/del/clear）' },
+    { name: 'ask', aliases: [], group: '模式', description: '向 agent 提问（仅回答，不执行工具）' },
+    { name: 'plan', aliases: [], group: '模式', description: '切换 plan 模式（只规划，不执行工具）' },
+];
+function findSlash(name) {
+    const lower = name.toLowerCase();
+    return SLASH_COMMANDS.find((cmd) => cmd.name === lower || cmd.aliases.includes(lower));
+}
+function parseSlash(text) {
+    if (!text.startsWith('/'))
+        return undefined;
+    const space = text.indexOf(' ');
+    if (space === -1)
+        return { name: text.slice(1), args: '' };
+    return { name: text.slice(1, space), args: text.slice(space + 1).trim() };
+}
+const nativeHelpers={};
+const active=new WeakSet();
+const nativeDeps={};
+async function runNativeView(ctx,config,injected,previousTeardown=Promise.resolve()){
+ const {Channel,KERNEL_EVENTS,buildFrame,routeKey,routeLine,welcomeCard,IMAGE_SENTINEL,classify,Keyboard,openPicker,movePicker,pickedItem,togglePicker,Renderer,currentOrcaVersion,fetchLatestOrcaVersion,installLatestOrca,compareVersions}=Object.assign(globalThis,nativeDeps);
+ previousTeardown=Promise.resolve(previousTeardown).then(v=>typeof v==="function"?v():undefined);
+ const boot = (async()=>{
+ const pick=typeof injected.selected==="function"?injected.selected():injected.selected;
+    const input=process.stdin;
+    const deps={stdout:()=>process.stdout,stdin:()=>input};
+    if(injected.ready && typeof injected.ready==="function") await injected.ready();
+    const host=injected;
+    const stdout = deps.stdout();
+    const stdin = deps.stdin();
+    const bootId = ++bootSeq;
+    // Byte-level forensics (opt-in): ORCA_LOG=<path> records every stdout
+    // write with its terminal geometry. Used to diagnose viewport artifacts
+    // (truncation/misalignment) against the exact byte stream. Never affects
+    // rendering; failures are swallowed so logging can never break the TUI.
+    const logPath = process.env['ORCA_LOG'];
+    let restoreLog = () => { };
+    if (logPath) {
+        try {
+            appendFileSync(logPath, `\n### boot#${bootId} pid=${process.pid} cols=${String(stdout.columns)} rows=${String(stdout.rows)} at=${new Date().toISOString()}\n`);
+            const originalWrite = stdout.write;
+            const origWrite = originalWrite.bind(stdout);
+            let writeNo = 0;
+            const loggedWrite = ((...args) => {
+                try {
+                    const head = args[0];
+                    const body = typeof head === 'string' ? head : '<non-string chunk>';
+                    appendFileSync(logPath, `--- boot#${bootId} write#${writeNo++} cols=${String(stdout.columns)} rows=${String(stdout.rows)} bytes=${Buffer.byteLength(body)} ---\n${body}\n`);
+                }
+                catch {
+                    // Logging must never break the TUI.
+                }
+                return origWrite(...args);
+            });
+            stdout.write = loggedWrite;
+            restoreLog = () => {
+                if (stdout.write === loggedWrite)
+                    stdout.write = originalWrite;
+            };
+        }
+        catch {
+            // Logging must never break the TUI.
+        }
+    }
+    const channel = new Channel();
+    const renderer = new Renderer(stdout, () => stdout.columns ?? 80, () => stdout.rows ?? 24);
+    // Optional seams are soft-probed LAZILY at each use site (#183): loader
+    // entries activate concurrently, so a service captured once at bootstrap
+    // may stay `undefined` forever even though the kernel registers it moments
+    // later (verified: `sessionQuery` read "unmounted" in-profile). Probing
+    // through these getters after `loader.await()` (or on user action) always
+    // sees the live registry.
+    const getAgents = () => host.getAgents?.() ?? ctx.get('agents', false);
+    const getLlm = () => host.getLlm?.() ?? ctx.get('llm', false);
+    const getDefaultModel = () => host.getDefaultModel?.() ?? ctx.get('agentDefaultModel', false);
+    const getAgentPresets = () => {const native=host.getAgentPresets?.();if(!native)return false;return Object.assign(Object.create(native),{resolve:async query=>native.resolve(Array.isArray(query)?query[0]??undefined:query),list:()=>native.list()});};
+    const getSessionQuery = () => host.getSessionQuery?.() ?? ctx.get('sessionQuery', false);
+    const getSessionTitle = () => ctx.get('sessionTitle', false);
+    const getCommands = () => ctx.get('commands', false);
+    const getApproval = () => ctx.get('approval', false);
+    const getSessions = () => ctx.get('sessions', false);
+    const getAttachments = () => ctx.get('attachments', false);
+    const getUserQuestions = () => ctx.get('userQuestions', false);
+    const getFileReferences = () => ctx.get('fileReferences', false);
+    let handle = null;
+    let agent = null;
+    let disposed = false;
+    let disposeTask = null;
+    let sessionTask = previousTeardown.catch(() => { });
+    let sessionAbort = new AbortController();
+    let targetSessionId = null;
+    let replaying = false;
+    let bufferedEvents = [];
+    let projectedSeq = -1;
+    const agentListenerDisposers = [];
+    const project = (event) => {
+        const seq = event.seq;
+        if (typeof seq === 'number' && Number.isFinite(seq)) {
+            if (seq <= projectedSeq)
+                return;
+            projectedSeq = seq;
+        }
+        channel.ingest(event);
+    };
+    const runSessionTask = (work) => {
+        if (disposed)
+            return Promise.resolve();
+        sessionAbort.abort();
+        const controller = new AbortController();
+        sessionAbort = controller;
+        sessionTask = sessionTask.then(async () => {
+            if (!disposed && !controller.signal.aborted)
+                await work(controller.signal);
+        }).catch((error) => {
+            if (!disposed && !controller.signal.aborted) {
+                channel.pushSystem(`会话操作失败：${error instanceof Error ? error.message : String(error)}`);
+            }
+        });
+        return sessionTask;
+    };
+    /**
+     * Effective approval policy folded from the log (`ask` default,
+     * `never` = headless auto-reject). Yolo (auto-allow) is NOT a policy —
+     * the kernel has no allow-all policy; Orca implements it as an
+     * auto-answering `approval/request` waterfall (see below).
+     */
+    let approvalPolicy = 'ask';
+    /** Yolo mode: auto-answer every approval ask with `allowed-once`. */
+    let yoloMode = false;
+    /** Plan mode: reject tool approvals so the agent only produces a plan. */
+    let planMode = false;
+    /** One-shot ask mode: the current `/ask` turn should answer without tools. */
+    let askMode = false;
+    /**
+     * Active agent-initiated question (ctx.userQuestions provider). When set,
+     * the next submit is captured as the human's answer instead of being sent
+     * to the agent.
+     */
+    let pendingQuestion = null;
+    /** When true, the current question is waiting for a free-text custom answer. */
+    let questionCustomMode = false;
+    /** Draft selected labels for the current multi-select question. */
+    let questionDraftSelected = [];
+    /** Live model selection — overrides the request route via the waterfall. */
+    let selection = null;
+    /**
+     * Live preset selection (preset id) — composed via `meta.agentPreset` +
+     * factory `setup` mount on the NEXT fresh session (`/new`). Resume/fork
+     * inherit the recorded lineage; the running session never changes.
+     */
+    let presetSelection = null;
+    /** Preset id the live agent actually runs on (`composedPreset`, footer truth). */
+    let livePreset = null;
+    /** The user explicitly chose 模型默认行为 in the effort picker — a real
+     * "no effort" choice that persisted defaults must not silently undo. */
+    let effortCleared = false;
+    let picker = null;
+    let pickerStage = null;
+    const listenerDisposers = [];
+    const approvalQueue = [];
+    const showApprovalPanel = () => {
+        const head = approvalQueue[0];
+        if (!head)
+            return;
+        // Approval is modal: it supersedes any picker (the model picker can be
+        // reopened with /model after the decision).
+        pickerStage = { kind: 'approval' };
+        picker = openPicker(`审批：${head.toolName}${head.reason ? ` — ${head.reason}` : ''}`, [
+            { value: 'allowed-once', label: '放行单次', hint: '1' },
+            { value: 'rejected', label: '拒绝', hint: '2/Esc' },
+        ]);
+    };
+    const settleApprovalHead = (outcome) => {
+        const head = approvalQueue.shift();
+        if (!head || head.settled) {
+            if (pickerStage?.kind === 'approval')
+                closePicker();
+            return;
+        }
+        head.settled = true;
+        if (pickerStage?.kind === 'approval')
+            closePicker();
+        head.resolve(outcome);
+        // Show the next queued ask, if any.
+        if (approvalQueue.length > 0)
+            showApprovalPanel();
+    };
+    const answerApproval = (toolName, reason, signal) => {
+        // Plan/ask modes block tool execution by rejecting approvals before yolo.
+        if (planMode || askMode)
+            return Promise.resolve('rejected');
+        // Yolo: auto-allow without ever showing the panel.
+        if (yoloMode)
+            return Promise.resolve('allowed-once');
+        if (disposed)
+            return Promise.resolve('cancelled');
+        return new Promise((resolve) => {
+            const entry = {
+                toolName: toolName === '' ? 'tool' : toolName,
+                reason,
+                resolve,
+                settled: false,
+            };
+            approvalQueue.push(entry);
+            if (approvalQueue.length === 1)
+                showApprovalPanel();
+            signal?.addEventListener('abort', () => {
+                const index = approvalQueue.indexOf(entry);
+                if (index !== -1)
+                    approvalQueue.splice(index, 1);
+                if (!entry.settled) {
+                    entry.settled = true;
+                    if (pickerStage?.kind === 'approval' && approvalQueue.length === 0)
+                        closePicker();
+                    else if (pickerStage?.kind === 'approval')
+                        showApprovalPanel();
+                    resolve('cancelled');
+                }
+            }, { once: true });
+        });
+    };
+    // Kernel → channel: session events are the single source of truth. The
+    // listener shape is (session, event); both arrive unknown-typed and are
+    // parsed defensively by the channel.
+    listenerDisposers.push(ctx.on(KERNEL_EVENTS.sessionEvent, (...args) => {
+        const event = args[1];
+        const session = recordOf(args[0]);
+        if (disposed || session?.['id'] !== targetSessionId)
+            return;
+        if (event && typeof event.type === 'string') {
+            if (replaying)
+                bufferedEvents.push(event);
+            else
+                project(event);
+            // One-shot /ask mode lasts exactly one turn.
+            if (event.type === 'turn/end')
+                askMode = false;
+            // Fold the durable approval override for the footer — the log is
+            // truth; the local /yolo switch below only updates the same fold.
+            if (event.type === 'approval/policy' && agent) {
+                try {
+                    const next = getApproval()?.overrideOf(agent.session);
+                    if (next)
+                        approvalPolicy = next;
+                }
+                catch {
+                    // Best-effort fold; the footer keeps its last known value.
+                }
+            }
+        }
+    }));
+    listenerDisposers.push(ctx.on(KERNEL_EVENTS.sessionDisposed, (...args) => {
+        if (recordOf(args[0])?.['id'] !== targetSessionId)
+            return;
+        channel.pushSystem('session 已释放');
+        handle = null;
+        agent = null;
+        targetSessionId = null;
+    }));
+    // Model-turn failures surface outside the session log (`agent/error` is a
+    // live dispatch, not a persisted event) — show them as local notices.
+    listenerDisposers.push(ctx.on(KERNEL_EVENTS.agentError, (...args) => {
+        const payload = recordOf(args[0]);
+        const subject = recordOf(payload?.['agent']);
+        if (subject?.['id'] !== targetSessionId)
+            return;
+        const failure = payload ? recordOf(payload['error']) : undefined;
+        const message = failure && typeof failure['message'] === 'string' ? failure['message'] : '未知错误';
+        channel.pushSystem(`agent 出错：${message}`);
+    }));
+    const submit = (text, images = []) => {
+        const slash = parseSlash(text.trim());
+        if (slash) {
+            const cmd = findSlash(slash.name);
+            if (cmd) {
+                // Idle-gated commands refuse while a turn runs (kimi "Always
+                // available" column) — the user breaks with Esc first.
+                if (cmd.idleOnly && channel.runState !== 'idle') {
+                    channel.pushSystem(`/${cmd.name} 需在空闲时执行，先按 Esc 打断当前回合`);
+                    return;
+                }
+                dispatchSlash(cmd.name, slash.args);
+                return;
+            }
+            // Unknown slash: try the kernel-owned registry (e.g. future commands
+            // registered by plugins). Admission misses resolve to undefined and
+            // fall through to a normal prompt — the kimi behavior.
+            const registry = agent ? getCommands() : undefined;
+            if (agent && registry) {
+                const line = text.trim();
+                void (async () => {
+                    try {
+                        const execution = await registry.execute(agent, line, [], new AbortController().signal);
+                        if (execution === undefined) {
+                            agent.followup(buildUserMessage(text));
+                        }
+                    }
+                    catch (error) {
+                        channel.pushSystem(`命令执行失败：${error instanceof Error ? error.message : String(error)}`);
+                    }
+                })();
+                return;
+            }
+            // No registry to ask — treat as a normal prompt (kimi fallback).
+        }
+        if (!agent) {
+            channel.pushSystem('agent 未就绪，输入被丢弃');
+            return;
+        }
+        // A lone image path (drag-drop fallback for terminals without bracketed
+        // paste) attaches instead of sending the path as a prompt. Strip quotes
+        // for the existence check but keep the original for attachment (it knows
+        // how to handle quoted paths with spaces).
+        const rawPath = text.trim();
+        const unquotedPath = rawPath.replace(/^"|"$/g, '').trim();
+        if (images.length === 0 && looksLikeImagePath(rawPath) && existsSync(resolvePath(unquotedPath))) {
+            void attachImageFile(rawPath);
+            return;
+        }
+        // No optimistic echo: the user row is projected from the kernel's
+        // `user/message` event, so the transcript stays a pure log projection.
+        agent.followup(buildUserMessage(text, images));
+    };
+    const dispatchSlash = (name, args) => {
+        switch (name) {
+            case 'help':
+                showHelp();
+                break;
+            case 'model':
+                openModelPicker();
+                break;
+            case 'preset':
+                doPreset(args);
+                break;
+            case 'img':
+                void doImage(args);
+                break;
+            case 'usage':
+                showUsage();
+                break;
+            case 'title':
+                doTitle(args);
+                break;
+            case 'new':
+                void switchToNew();
+                break;
+            case 'resume':
+                openResumePicker();
+                break;
+            case 'compact':
+                void doCompact(args);
+                break;
+            case 'yolo':
+                doYolo(args);
+                break;
+            case 'permission':
+                showPermission();
+                break;
+            case 'nerdfont':
+                doNerdFont(args);
+                break;
+            case 'update':
+                void doUpdate(args);
+                break;
+            case 'todo':
+                doTodo(args);
+                break;
+            case 'ask':
+                doAsk(args);
+                break;
+            case 'plan':
+                doPlan(args);
+                break;
+            default:
+                channel.pushSystem(`未知命令：/${name}（/help 查看）`);
+                break;
+        }
+    };
+    const showHelp = () => {
+        const groups = new Map();
+        for (const cmd of SLASH_COMMANDS) {
+            const aliases = cmd.aliases.length > 0 ? `（别名 /${cmd.aliases.join('、/')}）` : '';
+            const line = `/${cmd.name}${aliases} — ${cmd.description}`;
+            const list = groups.get(cmd.group) ?? [];
+            list.push(line);
+            groups.set(cmd.group, list);
+        }
+        // Kernel-registered commands (e.g. /compact's owner) append after ours.
+        const registry = agent ? getCommands() : undefined;
+        if (agent && registry) {
+            try {
+                const extra = registry
+                    .list(agent)
+                    .filter((descriptor) => findSlash(descriptor.name) === undefined)
+                    .map((descriptor) => `/${descriptor.name} — ${descriptor.description}`);
+                if (extra.length > 0)
+                    groups.set('内核', extra);
+            }
+            catch {
+                // Discovery is best-effort; local help stays usable.
+            }
+        }
+        channel.pushSystem('可用命令：');
+        for (const [group, lines] of groups) {
+            channel.pushSystem(`【${group}】${lines.join(' · ')}`);
+        }
+        channel.pushSystem('快捷键：@ 文件补全（Tab/Enter 确认）· Ctrl+V/Alt+V 附加剪贴板图片 · ↑ 召回上一条 · Shift+Tab 切换 yolo · Ctrl+O 展开思考 · Ctrl+C 打断/双击退出 · 双击 Esc 回退上一轮 · 未知 /命令将作为普通消息发给模型');
+    };
+    const showUsage = () => {
+        const usage = channel.usage;
+        const cache = usage.cacheRead + usage.cacheWrite;
+        channel.pushSystem(`用量：↑${usage.input} 输入 · ↓${usage.output} 输出${usage.reasoning > 0 ? ` · ✻${usage.reasoning} 推理` : ''}${cache > 0 ? ` · ⇄${cache} 缓存` : ''} · ${usage.messages} 条 assistant 消息`);
+    };
+    const showPermission = () => {
+        const approval = getApproval();
+        if (agent && approval) {
+            try {
+                const override = approval.overrideOf(agent.session);
+                const effective = override ?? approvalPolicy;
+                channel.pushSystem(`审批策略：${effective}${yoloMode ? ' · yolo 开（自动放行单次）' : ''}（ask = 逐次确认，never = 全拒绝）`);
+                return;
+            }
+            catch {
+                // Fall through to the cached value.
+            }
+        }
+        channel.pushSystem(`审批策略：${approvalPolicy}${yoloMode ? ' · yolo 开' : ''}（approval 服务未挂载时为本地估计值）`);
+    };
+    const doYolo = (args) => {
+        const normalized = args.trim().toLowerCase();
+        let next = null;
+        if (normalized === 'on' || normalized === 'true' || normalized === '1')
+            next = true;
+        else if (normalized === 'off' || normalized === 'false' || normalized === '0')
+            next = false;
+        else if (normalized === '')
+            next = !yoloMode;
+        if (next === null) {
+            channel.pushSystem('用法：/yolo [on|off]');
+            return;
+        }
+        yoloMode = next;
+        // Yolo needs asks to reach our answerer: force the session policy back
+        // to `ask` when enabling (a `never` policy would auto-reject before we
+        // ever see the request). Best-effort; local flag still drives the panel.
+        const approval = getApproval();
+        if (next && agent && approval) {
+            try {
+                approval.setPolicy(agent, 'ask');
+                approvalPolicy = 'ask';
+            }
+            catch {
+                // Local flag stands on its own.
+            }
+        }
+        channel.pushSystem(next ? 'yolo 已开启：工具审批自动放行（单次授权）' : 'yolo 已关闭：恢复逐次确认');
+    };
+    const doImage = async (args) => {
+        const path = args.trim();
+        if (path === '') {
+            channel.pushSystem('用法：/img <图片路径>（png/jpg/webp/gif；可多次附加，随下一条消息发送）');
+            return;
+        }
+        await attachImageFile(path);
+    };
+    const doNerdFont = (args) => {
+        const arg = args.trim().toLowerCase();
+        let next;
+        if (arg === '' || arg === 'toggle') {
+            next = !nerdFont;
+        }
+        else if (arg === 'on' || arg === '1' || arg === 'true' || arg === 'yes') {
+            next = true;
+        }
+        else if (arg === 'off' || arg === '0' || arg === 'false' || arg === 'no') {
+            next = false;
+        }
+        else {
+            channel.pushSystem('用法：/nerdfont [on|off]（无参切换）');
+            return;
+        }
+        nerdFont = next;
+        writeOrcaSettings({ nerdFont });
+        channel.pushSystem(next ? 'Nerd Font 分支图标已开启（页脚显示 ）' : 'Nerd Font 分支图标已关闭（仅显示分支名）');
+    };
+    const doUpdate = async (_args) => {
+        const current = currentOrcaVersion();
+        channel.pushSystem(`当前版本：v${current}，正在检查最新版本...`);
+        const latest = await fetchLatestOrcaVersion();
+        if (!latest) {
+            channel.pushSystem('检查最新版本失败：请确认网络或 npm 可用');
+            return;
+        }
+        if (compareVersions(latest, current) <= 0) {
+            channel.pushSystem(`已是最新版本：v${current}`);
+            return;
+        }
+        channel.pushSystem(`发现新版本：v${latest}，开始更新...`);
+        const result = await installLatestOrca();
+        if (result.ok) {
+            channel.pushSystem(`更新成功：v${latest}，请重启 Orca 生效`);
+        }
+        else {
+            channel.pushSystem(`更新失败：${result.message}`);
+        }
+    };
+    const doTodo = (args) => {
+        const parts = args.trim().split(/\s+/).filter((part) => part !== '');
+        const command = (parts[0] ?? 'list').toLowerCase();
+        const todos = channel.todos;
+        const showList = () => {
+            if (todos.length === 0) {
+                channel.pushSystem('暂无待办');
+                return;
+            }
+            const lines = todos.map((todo, index) => {
+                const mark = todo.status === 'completed' ? '✓' : todo.status === 'in_progress' ? '◐' : '○';
+                return `${index + 1}. ${mark} ${todo.content}`;
+            });
+            channel.pushSystem(`待办（${todos.length}）：`);
+            for (const line of lines)
+                channel.pushSystem(line);
+        };
+        const update = (next) => {
+            channel.todos = next;
+            channel.version++;
+            showList();
+        };
+        switch (command) {
+            case 'list':
+            case 'ls':
+                showList();
+                break;
+            case 'add': {
+                const text = parts.slice(1).join(' ').trim();
+                if (!text) {
+                    channel.pushSystem('用法：/todo add <内容>');
+                    return;
+                }
+                update([...todos, { content: text, status: 'pending' }]);
+                break;
+            }
+            case 'done': {
+                const n = Number(parts[1]);
+                if (!Number.isInteger(n) || n < 1 || n > todos.length) {
+                    channel.pushSystem(`用法：/todo done <编号>（1-${todos.length}）`);
+                    return;
+                }
+                update(todos.map((todo, index) => (index === n - 1 ? { ...todo, status: 'completed' } : todo)));
+                break;
+            }
+            case 'undo': {
+                const n = Number(parts[1]);
+                if (!Number.isInteger(n) || n < 1 || n > todos.length) {
+                    channel.pushSystem(`用法：/todo undo <编号>（1-${todos.length}）`);
+                    return;
+                }
+                update(todos.map((todo, index) => (index === n - 1 ? { ...todo, status: 'pending' } : todo)));
+                break;
+            }
+            case 'del':
+            case 'delete': {
+                const n = Number(parts[1]);
+                if (!Number.isInteger(n) || n < 1 || n > todos.length) {
+                    channel.pushSystem(`用法：/todo del <编号>（1-${todos.length}）`);
+                    return;
+                }
+                update(todos.filter((_, index) => index !== n - 1));
+                break;
+            }
+            case 'clear':
+                update([]);
+                break;
+            default:
+                channel.pushSystem('用法：/todo [list|add <内容>|done <编号>|undo <编号>|del <编号>|clear]');
+                break;
+        }
+    };
+    const doAsk = (args) => {
+        const question = args.trim();
+        if (!question) {
+            channel.pushSystem('用法：/ask <问题>');
+            return;
+        }
+        askMode = true;
+        channel.pushSystem('Ask 模式：本轮只回答，不执行工具');
+        submit(question, []);
+    };
+    const doPlan = (args) => {
+        const arg = args.trim().toLowerCase();
+        let next;
+        if (arg === '' || arg === 'toggle')
+            next = !planMode;
+        else if (arg === 'on' || arg === '1' || arg === 'true')
+            next = true;
+        else if (arg === 'off' || arg === '0' || arg === 'false')
+            next = false;
+        else {
+            channel.pushSystem('用法：/plan [on|off]（无参切换）');
+            return;
+        }
+        planMode = next;
+        if (next)
+            askMode = false;
+        channel.pushSystem(next ? 'Plan 模式已开启：只规划，不执行工具' : 'Plan 模式已关闭：恢复正常执行');
+    };
+    // ── agent-initiated questions (ctx.userQuestions provider) ────────────────
+    const showCurrentQuestion = () => {
+        if (!pendingQuestion)
+            return;
+        const item = pendingQuestion.request.questions[pendingQuestion.index];
+        if (!item)
+            return;
+        questionCustomMode = false;
+        questionDraftSelected = [];
+        channel.pushSystem(`问题：${item.question}`);
+        if (item.detail)
+            channel.pushSystem(`详情：${item.detail}`);
+        if (item.options && item.options.length > 0) {
+            pickerStage = { kind: 'question' };
+            picker = openPicker(`问题：${item.question}`, [
+                ...item.options.map((option, index) => ({
+                    value: option.label,
+                    label: `${index + 1}. ${option.label}`,
+                    ...(option.description ? { hint: option.description } : {}),
+                })),
+                { value: '__custom__', label: '自定义回答...' },
+            ], undefined);
+            if (item.multiSelect)
+                picker.multi = true;
+        }
+        else {
+            channel.pushSystem('请直接输入回答后回车；Esc 取消');
+        }
+    };
+    const answerCurrentQuestion = (raw, forceCustom = false, baseSelected = []) => {
+        if (!pendingQuestion)
+            return;
+        const item = pendingQuestion.request.questions[pendingQuestion.index];
+        if (!item) {
+            pendingQuestion.reject(new Error('question list is empty'));
+            pendingQuestion = null;
+            return;
+        }
+        const text = raw.trim();
+        let selected = [];
+        let custom;
+        if (forceCustom) {
+            selected = [...baseSelected];
+            custom = text || undefined;
+        }
+        else if (item.options && item.options.length > 0) {
+            const parts = item.multiSelect ? text.split(/[,，、\s]+/).filter(Boolean) : [text];
+            for (const part of parts) {
+                const num = Number(part);
+                const option = Number.isInteger(num) && num >= 1 && num <= item.options.length
+                    ? item.options[num - 1]
+                    : item.options.find((candidate) => candidate.label === part);
+                if (option)
+                    selected.push(option.label);
+                else
+                    custom = custom ? `${custom} ${part}` : part;
+            }
+            if (!item.multiSelect && selected.length > 0)
+                custom = undefined;
+            if (!item.multiSelect && selected.length === 0 && custom === undefined)
+                custom = text;
+        }
+        else {
+            custom = text || undefined;
+        }
+        pendingQuestion.answers.push({
+            id: item.id,
+            selected,
+            ...(custom !== undefined ? { custom } : {}),
+        });
+        pendingQuestion.index++;
+        const next = pendingQuestion.request.questions[pendingQuestion.index];
+        if (next) {
+            showCurrentQuestion();
+        }
+        else {
+            const answers = [...pendingQuestion.answers];
+            const resolve = pendingQuestion.resolve;
+            pendingQuestion = null;
+            resolve({ answers });
+        }
+    };
+    const cancelPendingQuestion = () => {
+        if (!pendingQuestion)
+            return;
+        const reject = pendingQuestion.reject;
+        pendingQuestion = null;
+        questionCustomMode = false;
+        questionDraftSelected = [];
+        reject(new Error('ask_user_question was aborted before the user answered'));
+    };
+    const answerCurrentQuestionOption = (label) => {
+        closePicker();
+        answerCurrentQuestion(label);
+    };
+    const answerCurrentQuestionSelected = (selected) => {
+        if (!pendingQuestion)
+            return;
+        const item = pendingQuestion.request.questions[pendingQuestion.index];
+        if (!item) {
+            pendingQuestion.reject(new Error('question list is empty'));
+            pendingQuestion = null;
+            return;
+        }
+        pendingQuestion.answers.push({ id: item.id, selected: [...selected] });
+        pendingQuestion.index++;
+        const next = pendingQuestion.request.questions[pendingQuestion.index];
+        if (next) {
+            showCurrentQuestion();
+        }
+        else {
+            const answers = [...pendingQuestion.answers];
+            const resolve = pendingQuestion.resolve;
+            pendingQuestion = null;
+            resolve({ answers });
+        }
+    };
+    const startCustomAnswer = (baseSelected = []) => {
+        questionCustomMode = true;
+        questionDraftSelected = [...baseSelected];
+        closePicker();
+        channel.pushSystem('请输入自定义回答后回车；Esc 取消');
+    };
+    const askUserQuestions = (request) => new Promise((resolve, reject) => {
+        if (pendingQuestion) {
+            reject(new Error('已有待回答问题，请先完成当前问题'));
+            return;
+        }
+        pendingQuestion = { request, index: 0, answers: [], resolve, reject };
+        showCurrentQuestion();
+    });
+    const userQuestionsService = getUserQuestions();
+    if (userQuestionsService && typeof userQuestionsService.registerProvider === "function") {
+        listenerDisposers.push(userQuestionsService.registerProvider({ ask: askUserQuestions }));
+    } else if (typeof ctx.on === "function") {
+        listenerDisposers.push(ctx.on("user-questions/request", async function*(...args) { if (!pendingQuestion) return yield* askUserQuestions(args[0]); }));
+    }
+    const doTitle = (args) => {
+        if (!agent) {
+            channel.pushSystem('agent 未就绪，标题不可用');
+            return;
+        }
+        if (args === '') {
+            // Show: prefer the folded log title, fall back to the service.
+            const current = channel.title ?? safeTitleGet();
+            channel.pushSystem(current ? `会话标题：${current}` : '会话暂无标题（首条用户消息后自动生成）');
+            return;
+        }
+        const sessionTitle = getSessionTitle();
+        if (!sessionTitle) {
+            channel.pushSystem('sessionTitle 服务未挂载：无法设置标题');
+            return;
+        }
+        try {
+            const snapshot = sessionTitle.rename(agent.session, args);
+            channel.pushSystem(`标题已更新：${snapshot.title}`);
+        }
+        catch (error) {
+            channel.pushSystem(`设置标题失败：${error instanceof Error ? error.message : String(error)}`);
+        }
+    };
+    const safeTitleGet = () => {
+        const sessionTitle = getSessionTitle();
+        if (!agent || !sessionTitle)
+            return null;
+        try {
+            return sessionTitle.get(agent.session)?.title ?? null;
+        }
+        catch {
+            return null;
+        }
+    };
+    const doCompact = async (hint) => {
+        if (!agent) {
+            channel.pushSystem('agent 未就绪，无法压缩');
+            return;
+        }
+        const commands = getCommands();
+        if (!commands) {
+            channel.pushSystem('commands 服务未挂载：无法执行 /compact（内核需挂载 dsh-command-compact）');
+            return;
+        }
+        const line = hint === '' ? '/compact' : `/compact ${hint}`;
+        try {
+            const execution = await commands.execute(agent, line, [], new AbortController().signal);
+            if (execution === undefined) {
+                channel.pushSystem('内核未注册 /compact 命令');
+            }
+            // Success/failure rows arrive via command/done + compaction/* events.
+        }
+        catch (error) {
+            channel.pushSystem(`压缩失败：${error instanceof Error ? error.message : String(error)}`);
+        }
+    };
+    const releaseAgent = async () => {
+        targetSessionId = null;
+        replaying = false;
+        bufferedEvents = [];
+        const previous = handle;
+        handle = null;
+        agent = null;
+        while (approvalQueue.length > 0)
+            settleApprovalHead('cancelled');
+        for (const stop of agentListenerDisposers.splice(0))
+            stop();
+        try {
+            await previous?.dispose();
+        }
+        catch {
+            // A failed teardown must not prevent terminal restoration or switching.
+        }
+    };
+    const clearProjection = () => {
+        channel.clearForSwitch();
+        projectedSeq = -1;
+        flushedSealed = 0;
+        flushedLine = 0;
+        titleCache = null;
+        livePreset = null;
+    };
+    const switchToNew = () => runSessionTask(async (signal) => {
+        if (!getAgents()) {
+            channel.pushSystem('agents 服务未挂载：无法新建会话');
+            return;
+        }
+        await releaseAgent();
+        if (signal.aborted || disposed)
+            return;
+        clearProjection();
+        welcomed = true;
+        await createAgent(signal);
+    });
+    const createAgent = async (signal, resumeId, silent = false) => {
+        if (disposed || signal.aborted)
+            return false;
+        const agentFactory = getAgents();
+        if (!agentFactory) {
+            channel.pushSystem('kernel service `agents` 未挂载：Orca 以只读模式启动');
+            return false;
+        }
+        const cwd = process.cwd();
+        const nativePick=getDefaultModel()?.currentSelection?.();
+        const agentOptions=nativePick?{...nativePick}:undefined;
+        // Fresh sessions compose the selected preset (explicit pick wins, else the
+        // kernel default): the id is recorded in `meta.agentPreset` lineage AND
+        // mounted via the factory `setup` hook (the only supported call site — a
+        // mount rejection rolls the creation back). Resume/fork inherit the
+        // recorded lineage untouched. Without the roster service this collapses
+        // to today's rosterless create.
+        const presetService = resumeId ? undefined : (()=>{const dep=getAgentPresets();return dep && typeof dep.resolve==="function" && typeof dep.mount==="function" ? dep : false;})();
+        let presetId = presetSelection;
+        if(presetService && presetId !== undefined){try{presetId=(await presetService.resolve(presetId)).id;}catch(error){channel.pushSystem(`预设 ${presetId} 不可用：${error instanceof Error?error.message:String(error)}`);presetId=undefined;}}
+        const resolvedPresetId=presetId;
+        const presetComposed = resolvedPresetId !== undefined && presetService !== undefined;
+        const createWithHost = (withPreset) => ({
+            sessionId: sessionInit.sessionId,
+            signal: sessionInit.signal, meta: { cwd, ...(withPreset && resolvedPresetId !== undefined ? { agentPreset: resolvedPresetId } : {}) },
+            ...(agentOptions ? { agentOptions } : {}),
+            ...(withPreset && resolvedPresetId !== undefined && presetService !== undefined
+                ? {
+                    setup: async (agentCtx) => {
+                        await presetService.mount(agentCtx, resolvedPresetId);
+                    },
+                }
+                : {}),
+        });
+        const host=injected;
+        const baseOptions={sessionId:("session-"+randomUUID()),signal,meta:{cwd},...(agentOptions?{agentOptions}:{})};
+        if (typeof host.recordId==="function") host.recordId(baseOptions.sessionId);
+        const sessionInit=resumeId ? {settled:agentFactory.resume({resumeSessionId:resumeId,signal,...(agentOptions?{agentOptions}:{})})} : {sessionId:baseOptions.sessionId,settled:Promise.resolve(agentFactory.create(baseOptions)).then(r=>{rendererSessionIds.set(channel,r.agent.session.id);injected.agent=r.agent;return r;})};
+        if (!sessionInit) return false;
+        let withPreset = presetComposed;
+        let created;
+        for (let attempt = 0;; attempt++) {
+            if (disposed || signal.aborted)
+                return false;
+            const options = createWithHost(withPreset);
+            targetSessionId = resumeId ?? options.sessionId;
+            bufferedEvents = [];
+            replaying = true;
+            projectedSeq = -1;
+            try {
+                created = resumeId
+                    ? await agentFactory.resume({ resumeSessionId: resumeId, signal, ...(agentOptions ? { agentOptions } : {}) })
+                    : await sessionInit.settled;
+                break;
+            }
+            catch (error) {
+                if (disposed || signal.aborted)
+                    return false;
+                const message = error instanceof Error ? error.message : String(error);
+                if (attempt < FACTORY_RETRY_ATTEMPTS && /no agent factory registered/i.test(message)) {
+                    await sleep(FACTORY_RETRY_DELAY_MS);
+                    continue;
+                }
+                // A rejected preset composition rolls the whole creation back —
+                // retry ONCE rosterless (the pre-preset behavior) so a broken
+                // preset or a missing host service degrades instead of bricking
+                // the boot. The pick stays recorded for the NEXT session.
+                if (!resumeId && withPreset) {
+                    withPreset = false;
+                    dbg(`createAgent 预设回退：${message}`);
+                    channel.pushSystem(`预设 ${resolvedPresetId} 挂载失败，本次启动回退无预设组成：${message}`);
+                    continue;
+                }
+                dbg(`createAgent 失败：${message}`);
+                if (!silent)
+                    channel.pushSystem(`agent 启动失败：${message}`);
+                targetSessionId = null;
+                replaying = false;
+                bufferedEvents = [];
+                return false;
+            }
+        }
+        try {
+            if (disposed || signal.aborted) {
+                await created.dispose();
+                return false;
+            }
+            // Snapshot construction does not re-emit historical events. Buffer live
+            // events during adoption, then merge them with the durable prefix by seq.
+            let events = [];
+            try {
+                if (created.agent.session.snapshotEvents)
+                    events = created.agent.session.snapshotEvents();
+                else if (resumeId)
+                    events = (await getSessionQuery()?.readSession(resumeId))?.events ?? created.agent.session.events ?? [];
+                else
+                    events = created.agent.session.events ?? [];
+            }
+            catch {
+                events = created.agent.session.events ?? [];
+            }
+            if (disposed || signal.aborted) {
+                await created.dispose();
+                return false;
+            }
+            const combined = [...events, ...bufferedEvents];
+            combined.sort((a, b) => (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER));
+            for (const event of combined)
+                project(event);
+            bufferedEvents = [];
+            replaying = false;
+            handle = created;
+            attachAgent(created.agent);
+        }
+        catch (error) {
+            await created.dispose().catch(() => { });
+            if (handle === created)
+                handle = null;
+            agent = null;
+            throw error;
+        }
+        if (silent)
+            welcomed = true;
+        else
+            channel.pushSystem(`session 已连接：${created.agent.session.id}`);
+        // Remember the live session for a same-process silent remount (hot
+        // reload): the next bootstrap resumes THIS session instead of minting a
+        // new one, so rebuilds stop stacking welcomes on the screen.
+        writeLastSession(created.agent.session.id);
+        return true;
+    };
+    /**
+     * Same-process silent remount (hot reload path). When the previous mount
+     * in THIS process owned `lastSessionId` and its agent is gone (its effect
+     * disposer ran `handle.dispose()`), resume it from persistence and replay
+     * the durable log into the fresh channel: no new session, no welcome card,
+     * no route line — the rebuild is invisible. Any failure falls through to
+     * the normal fresh-create path. An explicit ORCA_RESUME_SESSION always
+     * wins and bypasses this.
+     */
+    const trySilentRemount = async (signal) => {
+        const agentFactory = getAgents();
+        if (!agentFactory)
+            return false;
+        const last = readLastSession();
+        if (!last || last.pid !== process.pid)
+            return false;
+        // Still live = still owned by its mount (its effect never unwound).
+        // Adopting foreign ownership would race its disposal — stay out.
+        try {
+            if (agentFactory.get(last.sessionId))
+                return false;
+        }
+        catch {
+            return false;
+        }
+        return createAgent(signal, last.sessionId, true);
+    };
+    const currentAgentOptions = () => {
+        // Effort precedence: the live picker selection wins, then the persisted
+        // composition default — in BOTH branches. The provider/model override
+        // (config or default service) must never silently reset the effort, and
+        // an explicit 模型默认 pick (effortCleared) must never be undone.
+        const defaultModel = getDefaultModel();
+        const selection0 = (injected.choose instanceof Function ? injected.choose(defaultModel) : defaultModel?.currentSelection());
+        const fallbackEffort = !effortCleared && selection0 !== undefined && selection0.reasoningEffort !== undefined && selection0.reasoningEffort !== ''
+            ? selection0.reasoningEffort
+            : undefined;
+        if (config.provider !== '' && config.model !== '') {
+            const effort = selection?.reasoningEffort ?? fallbackEffort;
+            return { provider: config.provider, model: config.model, ...(effort !== undefined ? { reasoningEffort: effort } : {}) };
+        }
+        // The live picker selection outranks the persisted default (survives a
+        // failed settings write and applies to the NEXT session on /new).
+        if (selection) {
+            return {
+                provider: selection.provider,
+                model: selection.model,
+                ...(selection.reasoningEffort !== undefined && selection.reasoningEffort !== ''
+                    ? { reasoningEffort: selection.reasoningEffort }
+                    : {}),
+            };
+        }
+        return selection0 && selection0.provider !== '' && selection0.model !== ''
+            ? {
+                provider: selection0.provider,
+                model: selection0.model,
+                ...(fallbackEffort !== undefined ? { reasoningEffort: fallbackEffort } : {}),
+            }
+            : undefined;
+    };
+    const attachAgent = (next) => {
+        agent = next;
+        // Footer truth: what this live agent actually runs on (recorded lineage
+        // may predate the pick; the scope chain is authoritative).
+        try {
+            livePreset = getAgentPresets()?.composedPreset(next.ctx) ?? null;
+        }
+        catch {
+            livePreset = null;
+        }
+        if (!selection) {
+            const createdProvider = next.options.provider;
+            const createdModel = next.options.model;
+            const createdEffort = next.options.reasoningEffort;
+            if (createdProvider !== undefined && createdProvider !== '' && createdModel !== undefined && createdModel !== '') {
+                // The effort MUST ride along: the request waterfall below strips any
+                // inherited `reasoningEffort` before applying `selection` — dropping
+                // it here would silently reset every request to the model default
+                // even though the agent was created with an explicit effort.
+                selection = {
+                    provider: createdProvider,
+                    model: createdModel,
+                    ...(createdEffort !== undefined && createdEffort !== '' ? { reasoningEffort: createdEffort } : {}),
+                };
+            }
+        }
+        try {
+            const override = getApproval()?.overrideOf(next.session);
+            if (override)
+                approvalPolicy = override;
+        }
+        catch {
+            // Keep last known policy.
+        }
+        const disposeWaterfall = next.ctx.on('agent/request', (...args) => {
+            const waterfallNext = args[1];
+            return (async () => {
+                const resolved = await waterfallNext();
+                
+                const live = selection;
+                if (!live)
+                    return resolved;
+                const { reasoningEffort: _inherited, ...rest } = resolved;
+                return {
+                    ...rest,
+                    provider: live.provider,
+                    model: live.model,
+                    ...(live.reasoningEffort !== undefined ? { reasoningEffort: live.reasoningEffort } : {}),
+                };
+            })();
+        });
+        agentListenerDisposers.push(disposeWaterfall);
+        // Interactive answerer for `approval/request` (dsh-user-approval
+        // waterfall, scoped to this agent — dies with the agent). Yolo
+        // short-circuits inside answerApproval; the audit pair still lands via
+        // session/event. A throwing answerer must never break the turn — the
+        // service normalizes it to `unavailable`, but we fail closed to
+        // `rejected` ourselves so the panel can never grant by accident.
+        const disposeApproval = next.ctx.on(KERNEL_EVENTS.approvalRequest, (...args) => {
+            const req = recordOf(args[0]);
+            const waterfallNext = typeof args[1] === 'function' ? args[1] : undefined;
+            return (async () => {
+                let toolName = '';
+                let reason = '';
+                let signal;
+                if (req) {
+                    if (typeof req['toolName'] === 'string')
+                        toolName = req['toolName'];
+                    if (typeof req['reason'] === 'string')
+                        reason = req['reason'];
+                    if (req['signal'] instanceof AbortSignal)
+                        signal = req['signal'];
+                }
+                try {
+                    return await answerApproval(toolName, reason, signal);
+                }
+                catch {
+                    return 'rejected';
+                }
+                finally {
+                    // Keep the chain honest: if we did not claim the ask (e.g. yolo
+                    // short-circuit still counts as a claim — we returned), nothing to
+                    // delegate. We always claim, so `next` is never called.
+                    void waterfallNext;
+                }
+            })();
+        });
+        agentListenerDisposers.push(disposeApproval);
+    };
+    // ── /model picker ─────────────────────────────────────────────────────────
+    const dbg = (message) => {
+        if (process.env['ORCA_DEBUG'] === '1')
+            process.stderr.write(`[orca:dbg] ${message}\n`);
+    };
+    const closePicker = () => {
+        picker = null;
+        pickerStage = null;
+    };
+    // ── inline slash-command menu (kimi `/` completion) ───────────────────────
+    // Non-modal: derived from the editor text every frame, navigated with ↑↓
+    // (wrap-around), completed with Tab (or Enter on a partial match),
+    // dismissed by Esc (which clears the editor as before).
+    let menuIndex = 0;
+    const menuMatches = (editorText) => {
+        if (!editorText.startsWith('/') || editorText.includes(' '))
+            return [];
+        const prefix = editorText.slice(1).toLowerCase();
+        return SLASH_COMMANDS.filter((cmd) => cmd.name.startsWith(prefix) || cmd.aliases.some((alias) => alias.startsWith(prefix))).map((cmd) => itemOf(`/${cmd.name}`, cmd.name, cmd.description));
+    };
+    const currentMenu = () => {
+        if (picker)
+            return null;
+        const items = menuMatches(editor);
+        if (items.length === 0)
+            return null;
+        return { items, index: Math.max(0, Math.min(items.length - 1, menuIndex)) };
+    };
+    const completeMenu = () => {
+        const menu = currentMenu();
+        if (!menu || menu.items.length === 0)
+            return false;
+        const item = menu.items[menu.index];
+        if (!item)
+            return false;
+        editor = `/${item.value}`;
+        // A completed slash command replaces the whole editor; inline image
+        // tokens must not survive into command dispatch.
+        pendingImages.length = 0;
+        menuIndex = 0;
+        return true;
+    };
+    const applySelection = (next) => {
+        dbg(`applySelection ${next.provider}/${next.model}`);
+        selection = next;
+        effortCleared = next.reasoningEffort === undefined;
+        const effort = next.reasoningEffort ? `(${next.reasoningEffort})` : '';
+        channel.pushSystem(`模型已切换：${next.provider}/${next.model}${effort} · 下一次请求生效`);
+        const defaultModel = getDefaultModel();
+        if (defaultModel) {
+            // Persist as the composition default, best-effort — the settings write
+            // may reject OR throw synchronously (verified in-profile: a sync throw
+            // rode the keypress handler and killed the process); neither may
+            // break the switch.
+            void Promise.resolve()
+                .then(() => defaultModel.saveSelection({ ...next }))
+                .then(() => dbg('saveSelection ok'))
+                .catch((error) => dbg(`saveSelection failed: ${error instanceof Error ? error.message : String(error)}`));
+        }
+    };
+    const pickFailed = (error) => {
+        closePicker();
+        channel.pushSystem(`枚举模型失败：${error instanceof Error ? error.message : String(error)}`);
+    };
+    const confirmPicker = () => {
+        if (!picker || !pickerStage) {
+            dbg(`confirmPicker skip: picker=${picker !== null} stage=${pickerStage?.kind ?? 'null'}`);
+            return;
+        }
+        if (pickerStage.kind === 'question') {
+            const item = pickedItem(picker);
+            if (!item || item.disabled)
+                return;
+            if (item.value === '__custom__') {
+                startCustomAnswer(picker.multi ? Array.from(picker.checked ?? []) : []);
+            }
+            else if (picker.multi) {
+                closePicker();
+                answerCurrentQuestionSelected(Array.from(picker.checked ?? []));
+            }
+            else {
+                answerCurrentQuestionOption(item.value);
+            }
+            return;
+        }
+        if (pickerStage.kind === 'sessions') {
+            confirmResumePicker();
+            return;
+        }
+        if (pickerStage.kind === 'approval') {
+            const item = pickedItem(picker);
+            if (!item || item.disabled)
+                return;
+            settleApprovalHead(item.value === 'allowed-once' ? 'allowed-once' : 'rejected');
+            return;
+        }
+        if (pickerStage.kind === 'presets') {
+            const item = pickedItem(picker);
+            if (!item || item.disabled)
+                return;
+            applyPreset(item.value);
+            closePicker();
+            return;
+        }
+        const llm = getLlm();
+        if (!llm) {
+            dbg(`confirmPicker skip: picker=${picker !== null} stage=${pickerStage?.kind ?? 'null'} llm=${llm !== undefined}`);
+            return;
+        }
+        const item = pickedItem(picker);
+        dbg(`confirmPicker stage=${pickerStage.kind} item=${item?.value ?? '(none)'}${item?.disabled ? ' (disabled)' : ''}`);
+        // Disabled rows (the loading placeholder) are not confirmable; an empty
+        // value on the effort stage is a VALID choice — “默认（模型默认行为）”.
+        if (!item || item.disabled)
+            return;
+        if (pickerStage.kind === 'providers') {
+            const provider = item.value;
+            const stage = { kind: 'models', provider };
+            pickerStage = stage;
+            picker = openPicker(`选择模型（${provider}）`, loadingItems(), selection?.model);
+            void (async () => {
+                try {
+                    const models = await llm.listModels(provider);
+                    if (stage !== pickerStage)
+                        return; // superseded by Esc/new open
+                    if (!models || models.length === 0) {
+                        channel.pushSystem(`${provider} 下没有可用模型`);
+                        closePicker();
+                        return;
+                    }
+                    picker = openPicker(`选择模型（${provider}）`, models.map((m) => itemOf(m.name || m.id, m.id, m.description)), selection?.model);
+                }
+                catch (error) {
+                    pickFailed(error);
+                }
+            })();
+            return;
+        }
+        if (pickerStage.kind === 'models') {
+            const provider = pickerStage.provider;
+            const model = item.value;
+            const stage = { kind: 'effort', provider, model };
+            pickerStage = stage;
+            picker = openPicker(`选择思考强度（${model}）`, loadingItems(), selection?.reasoningEffort);
+            void (async () => {
+                const items = [itemOf('默认（模型默认行为）', '')];
+                try {
+                    // dsh 0.1.2 renamed the exact-route resolution to `resolveModelInfo`;
+                    // stale preview kernels still carry `resolveModel` — try both.
+                    const llmAny = llm;
+                    const resolve = llmAny.resolveModelInfo?.bind(llm) ?? llmAny.resolveModel?.bind(llm);
+                    if (!resolve)
+                        throw new Error('llm 服务未提供 resolveModelInfo');
+                    const resolved = await resolve(provider, model);
+                    for (const effort of resolved?.reasoning?.efforts ?? []) {
+                        items.push(itemOf(effort.name || effort.id, effort.id, effort.description));
+                    }
+                }
+                catch {
+                    // Exact-route resolution is optional; default-only stays usable.
+                }
+                if (stage !== pickerStage)
+                    return;
+                picker = openPicker(`选择思考强度（${model}）`, items, selection?.reasoningEffort);
+            })();
+            return;
+        }
+        // Effort stage → final selection.
+        if (pickerStage.kind !== 'effort')
+            return;
+        const { provider, model } = pickerStage;
+        const reasoningEffort = item.value !== '' ? item.value : undefined;
+        applySelection(reasoningEffort ? { provider, model, reasoningEffort } : { provider, model });
+        closePicker();
+    };
+    const handlePickerKey = (key) => {
+        if (!picker)
+            return;
+        // Approval shortcuts (kimi 1/2/3): answer without moving the cursor.
+        if (pickerStage?.kind === 'approval' && classify(key) === 'text') {
+            if (key.sequence === '1') {
+                settleApprovalHead('allowed-once');
+                return;
+            }
+            if (key.sequence === '2') {
+                settleApprovalHead('rejected');
+                return;
+            }
+        }
+        const action = classify(key);
+        if (action === 'cancel') {
+            // Esc on the approval panel is an explicit reject (kimi behavior);
+            // on the question panel it aborts the whole ask.
+            if (pickerStage?.kind === 'approval') {
+                settleApprovalHead('rejected');
+                return;
+            }
+            if (pickerStage?.kind === 'question') {
+                cancelPendingQuestion();
+                closePicker();
+                return;
+            }
+            closePicker();
+            return;
+        }
+        if (action === 'submit') {
+            confirmPicker();
+            return;
+        }
+        if (action === 'navigate') {
+            if (key.name === 'up')
+                movePicker(picker, -1);
+            else if (key.name === 'down')
+                movePicker(picker, 1);
+            return;
+        }
+        if (action === 'text') {
+            if (key.name === ' ' && picker.multi) {
+                const item = pickedItem(picker);
+                if (item && !item.disabled)
+                    togglePicker(picker, item.value);
+                return;
+            }
+            if (key.name === 'k')
+                movePicker(picker, -1);
+            else if (key.name === 'j')
+                movePicker(picker, 1);
+        }
+    };
+    const openModelPicker = () => {
+        const llm = getLlm();
+        if (!llm) {
+            channel.pushSystem('kernel service `llm` 未挂载：无法枚举模型');
+            return;
+        }
+        const stage = { kind: 'providers' };
+        pickerStage = stage;
+        picker = openPicker('选择 Provider', loadingItems(), selection?.provider);
+        void (async () => {
+            try {
+                const providers = await Promise.resolve(llm.listProviders());
+                if (stage !== pickerStage)
+                    return;
+                if (!providers || providers.length === 0) {
+                    channel.pushSystem('没有可用的 provider');
+                    closePicker();
+                    return;
+                }
+                picker = openPicker('选择 Provider', providers.map((p) => itemOf(p.name || p.id, p.id, p.name && p.name !== p.id ? p.id : undefined)), selection?.provider);
+            }
+            catch (error) {
+                pickFailed(error);
+            }
+        })();
+    };
+    // ── /preset picker ────────────────────────────────────────────────────────
+    // Single-stage roster browser (unlike /model's three stages): the pick only
+    // records `presetSelection` — a preset composes at session creation, so the
+    // running session keeps its composition and the next FRESH session mounts
+    // the pick (`meta.agentPreset` + factory `setup`). Resume/fork inherit.
+    const applyPreset = (id) => {
+        dbg(`applyPreset ${id}`);
+        presetSelection = id;
+        channel.pushSystem(`预设已切换：${id} · 下个新会话生效（当前会话保持原组成）`);
+    };
+    const presetFailed = (error) => {
+        closePicker();
+        channel.pushSystem(`枚举预设失败：${error instanceof Error ? error.message : String(error)}`);
+    };
+    const openPresetPicker = () => {
+        const presets = getAgentPresets();
+        if (!presets) {
+            channel.pushSystem('kernel service `agentPresets` 未挂载：无法枚举预设（profile 需挂载 dsh-agent-presets）');
+            return;
+        }
+        const stage = { kind: 'presets' };
+        pickerStage = stage;
+        picker = openPicker('选择 Agent 预设', loadingItems(), livePreset ?? presetSelection ?? undefined);
+        void (async () => {
+            try {
+                const roster = await presets.list();
+                if (stage !== pickerStage)
+                    return;
+                if (roster.length === 0) {
+                    channel.pushSystem('没有可用的 Agent 预设');
+                    closePicker();
+                    return;
+                }
+                const sorted = [...roster].sort((a, b) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) || (a.id < b.id ? -1 : 1));
+                picker = openPicker('选择 Agent 预设（Enter 切换 · 下个新会话生效）', sorted.map((preset) => ({
+                    value: preset.id,
+                    label: preset.name ?? preset.id,
+                    hint: `${preset.trust === 'user' ? '自建' : '内置'}${preset.broken ? ` · 不可用：${preset.broken}` : ''}${preset.description ? ` · ${preset.description}` : ''}`,
+                    ...(preset.broken ? { disabled: true } : {}),
+                })), livePreset ?? presetSelection ?? undefined);
+            }
+            catch (error) {
+                if (stage !== pickerStage)
+                    return;
+                presetFailed(error);
+            }
+        })();
+    };
+    const doPreset = (args) => {
+        const id = args.trim();
+        if (id === '') {
+            openPresetPicker();
+            return;
+        }
+        const presets = getAgentPresets();
+        if (!presets) {
+            channel.pushSystem('kernel service `agentPresets` 未挂载：无法切换预设（profile 需挂载 dsh-agent-presets）');
+            return;
+        }
+        void (async () => {
+            try {
+                const preset = await presets.resolve(id);
+                if (preset.broken) {
+                    channel.pushSystem(`预设 ${preset.id} 不可用：${preset.broken}`);
+                    return;
+                }
+                applyPreset(preset.id);
+            }
+            catch (error) {
+                channel.pushSystem(`未知预设：${id}${error instanceof Error ? `（${error.message}）` : ''}`);
+            }
+        })();
+    };
+    // ── /resume browser (placeholder: full picker lands next) ──────────────────
+    const openResumePicker = () => {
+        const sessionQuery = getSessionQuery();
+        if (!sessionQuery) {
+            channel.pushSystem('sessionQuery 服务未挂载：无法浏览历史会话（内核需挂载 dsh-session-query）');
+            return;
+        }
+        if (!getAgents()) {
+            channel.pushSystem('agents 服务未挂载：无法恢复会话');
+            return;
+        }
+        const stage = { kind: 'sessions' };
+        pickerStage = stage;
+        picker = openPicker('历史会话', loadingItems());
+        void (async () => {
+            try {
+                const records = await sessionQuery.listSessions();
+                if (stage !== pickerStage)
+                    return;
+                if (records.length === 0) {
+                    channel.pushSystem('没有可恢复的历史会话');
+                    closePicker();
+                    return;
+                }
+                const ids = records.slice(0, 50).map((record) => record.header.id);
+                let titles = new Map();
+                try {
+                    const snapshots = await sessionQuery.readTitleSnapshots(ids);
+                    for (const result of snapshots) {
+                        if (result.status === 'fulfilled' && result.value.title) {
+                            titles.set(result.sessionId, result.value.title.title);
+                        }
+                    }
+                }
+                catch {
+                    // Titles are best-effort; the browser still lists ids/cwd/time.
+                }
+                const items = records.slice(0, 50).map((record) => {
+                    const title = titles.get(record.header.id) ?? shortSessionLabel(record.header.id);
+                    const cwd = record.header.cwd ? ` · ${shortPath(record.header.cwd)}` : '';
+                    const when = formatTime(record.header.createdAt);
+                    return itemOf(`${title}${cwd}`, record.header.id, when);
+                });
+                picker = openPicker('历史会话（Enter 恢复 · Esc 取消）', items, agent?.session.id);
+            }
+            catch (error) {
+                if (stage !== pickerStage)
+                    return;
+                closePicker();
+                channel.pushSystem(`枚举会话失败：${error instanceof Error ? error.message : String(error)}`);
+            }
+        })();
+    };
+    const confirmResumePicker = () => {
+        if (!picker || pickerStage?.kind !== 'sessions')
+            return;
+        const item = pickedItem(picker);
+        if (!item || item.disabled)
+            return;
+        const resumeId = item.value;
+        closePicker();
+        if (!resumeId || (agent && resumeId === agent.session.id)) {
+            channel.pushSystem('已是当前会话');
+            return;
+        }
+        void switchToResume(resumeId);
+    };
+    const switchToResume = (resumeId) => runSessionTask(async (signal) => {
+        if (!getAgents())
+            return;
+        await releaseAgent();
+        if (disposed || signal.aborted)
+            return;
+        clearProjection();
+        welcomed = true;
+        if (!await createAgent(signal, resumeId))
+            return;
+        try {
+            const snapshot = await getSessionQuery()?.readTitle(resumeId);
+            if (snapshot && !disposed && !signal.aborted)
+                channel.title = snapshot.title;
+        }
+        catch {
+            // Ignored.
+        }
+    });
+    // ── rewind: double-Esc forks to the previous turn boundary (M3) ────────────
+    // pi `/tree` + kimi `/undo` spirit, kernel-native via `ctx.sessions.fork`:
+    // the child keeps the prefix through the previous turn, later turns stay in
+    // the parent log on disk. Idle-only; needs ≥2 observed turns.
+    const doRewind = () => runSessionTask(async (signal) => {
+        const agentFactory = getAgents();
+        if (!agent || !handle || !agentFactory) {
+            channel.pushSystem('agent 未就绪，无法回退');
+            return;
+        }
+        const sessions = getSessions();
+        if (!sessions) {
+            channel.pushSystem('sessions 服务未挂载：无法回退（内核需挂载 dsh-session）');
+            return;
+        }
+        if (channel.runState !== 'idle') {
+            channel.pushSystem('回合运行中，先按 Esc 打断再双击 Esc 回退');
+            return;
+        }
+        const turns = channel.turnSeqs;
+        if (turns.length < 2) {
+            channel.pushSystem('没有可回退的回合（至少需要两轮对话）');
+            return;
+        }
+        const boundary = turns[turns.length - 2];
+        if (boundary === undefined) {
+            channel.pushSystem('没有可回退的回合');
+            return;
+        }
+        const childId = mintSessionId();
+        let child = null;
+        try {
+            child = sessions.fork(agent.session, boundary, childId);
+        }
+        catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (/OPEN_TURN/i.test(message)) {
+                channel.pushSystem('回退失败：边界落在未闭合回合内，稍后重试');
+            }
+            else {
+                channel.pushSystem(`回退失败：${message}`);
+            }
+            return;
+        }
+        const childSessionId = typeof child?.id === 'string' ? child.id : childId;
+        await releaseAgent();
+        if (disposed || signal.aborted)
+            return;
+        clearProjection();
+        welcomed = true;
+        dbg('doRewind: start');
+        if (!await createAgent(signal, childSessionId))
+            return;
+        dbg('doRewind: createAgent done');
+        channel.pushSystem(`已回退到上一轮（fork ${shortSessionLabel(childSessionId)}）`);
+    });
+    // M4 status slot: git branch, cached 2s (file read only, no spawn).
+    let branchCache = null;
+    const gitBranch = (cwd) => {
+        const now = Date.now();
+        if (branchCache && branchCache.cwd === cwd && now - branchCache.at < 2000)
+            return branchCache.value;
+        let value = null;
+        try {
+            const head = readFileSync(join(cwd, '.git', 'HEAD'), 'utf8').trim();
+            const match = /^ref:\s*refs\/heads\/(.+)$/.exec(head);
+            value = match?.[1] ?? null;
+        }
+        catch {
+            value = null;
+        }
+        branchCache = { at: now, cwd, value };
+        return value;
+    };
+    // Title for the footer: channel.title (event fold) wins; the service is a
+    // 1s-cached fallback so the 30fps render never folds the log per tick.
+    let titleCache = null;
+    const safeTitleGetCached = () => {
+        const now = Date.now();
+        if (titleCache && now - titleCache.at < 1000)
+            return titleCache.value;
+        const value = safeTitleGet();
+        titleCache = { at: now, value };
+        return value;
+    };
+    // ── agent lifecycle ───────────────────────────────────────────────────────
+    const start = async (signal) => {
+        const resumeId = process.env['ORCA_RESUME_SESSION'];
+        const readyResult=injected.ready;
+        const watchReady=Promise.resolve(typeof readyResult==="function"?readyResult():readyResult);
+        const detachWatch=channelBridge.watchNative((target,event)=>{
+            if(event.type==="assistant/message" && !target.assistant.message.text.trim()){const text=committedReply(event);if(text)target.appendChunk("assistant","assistant",text);}
+        })(channel);
+        await watchReady;
+        if (disposed || signal.aborted) return;
+        const loader = ctx.get('loader', false);
+        if (loader) await waitUntilAborted(loader.await(), signal);
+        if (disposed || signal.aborted) return;
+        await createAgent(signal, resumeId);
+    };
+    let editor = '';
+    /** Logical editor cursor — a code-point offset into `editor` (left/right/
+     *  Home/End/editing chords; the render highlights the char under it). */
+    let cursorPos = 0;
+    let lastEscAt = 0;
+    /** Double-Ctrl+C exit window (mainstream shell behavior): the first press
+     *  interrupts the running turn or clears the editor, the second exits. */
+    let lastExitAt = 0;
+    // Chrome 恒钉底——render 内 `anchorChrome` 恒为 true（M6 的 picker 闩锁已退役，
+    // 不再有"浮动→钉底"跳变需要闩）。
+    /** Ctrl+O: full thinking text instead of the short live preview (kimi expand). */
+    let thoughtExpanded = false;
+    /** Nerd Font branch icon in footer (ORCA_NERD_FONT env or `/nerdfont`). */
+    let nerdFont = process.env['ORCA_NERD_FONT'] === '1' || readOrcaSettings().nerdFont === true;
+    /** Submitted prompts (slash commands excluded) — ↑ recalls, ↓ returns. */
+    const promptHistory = [];
+    let historyIndex = null;
+    /** Pending image attachments — durable refs attached to the NEXT message. */
+    const pendingImages = [];
+    /** Active `@path` completion menu (kernel `fileReferences` or local fallback). */
+    let atMenu = null;
+    const atCandidates = [];
+    let atIndex = 0;
+    let atQueryKey = '';
+    let atFetchSeq = 0;
+    let atTimer = null;
+    /**
+     * Token query that was just completed with a FILE candidate (directories
+     * stay exempt — their trailing `/` means "keep enumerating inside").
+     * Until the query changes, the menu must stay closed, otherwise the fetch
+     * re-opens it and Enter completes instead of submitting — forever.
+     */
+    let atDoneQuery = null;
+    // ── editor helpers (code-point based; cursor is an index into chars) ──────
+    // Image attachments are inline IMAGE_SENTINEL chars. They render as
+    // `[image #N]` in chat.ts and are atomic for editing: backspace/delete
+    // remove the whole token and the matching pending image.
+    const codeLen = (text) => Array.from(text).length;
+    /** Count image sentinels in chars[0..pos). */
+    const imageIndexBefore = (chars, pos) => {
+        let n = 0;
+        for (let i = 0; i < pos; i++)
+            if (chars[i] === IMAGE_SENTINEL)
+                n++;
+        return n;
+    };
+    /** Remove pending images whose sentinels lie in chars[start..end). */
+    const removePendingImagesInRange = (chars, start, end) => {
+        const indexes = [];
+        for (let i = start; i < end; i++) {
+            if ((chars[i] ?? '') === IMAGE_SENTINEL)
+                indexes.push(imageIndexBefore(chars, i));
+        }
+        indexes.sort((a, b) => b - a);
+        for (const index of indexes) {
+            if (index >= 0 && index < pendingImages.length)
+                pendingImages.splice(index, 1);
+        }
+    };
+    /** Insert one inline image token at the cursor (call after pendingImages.push). */
+    const insertImageToken = () => {
+        const chars = Array.from(editor);
+        chars.splice(cursorPos, 0, IMAGE_SENTINEL);
+        editor = chars.join('');
+        cursorPos += 1;
+        scheduleAtFetch();
+    };
+    /** Split editor into plain text + ordered image refs for submission. */
+    const collectSubmission = () => {
+        const chars = Array.from(editor);
+        let text = '';
+        const images = [];
+        let imageIndex = 0;
+        for (const ch of chars) {
+            if (ch === IMAGE_SENTINEL) {
+                const ref = pendingImages[imageIndex]?.ref;
+                if (ref)
+                    images.push(ref);
+                imageIndex++;
+            }
+            else {
+                text += ch;
+            }
+        }
+        return { text: text.trim(), images };
+    };
+    /** Insert text at the cursor; folded pasted newlines stay single-line. */
+    const insertText = (seq) => {
+        const clean = seq.replace(/\r\n?/g, ' ').replaceAll(IMAGE_SENTINEL, '');
+        if (clean === '')
+            return;
+        const chars = Array.from(editor);
+        const ins = Array.from(clean);
+        chars.splice(cursorPos, 0, ...ins);
+        editor = chars.join('');
+        cursorPos += ins.length;
+        menuIndex = 0;
+        scheduleAtFetch();
+    };
+    const deleteBefore = (word = false) => {
+        const chars = Array.from(editor);
+        if (cursorPos === 0)
+            return;
+        let from = cursorPos - 1;
+        if (word) {
+            while (from > 0 && (chars[from] ?? '') === ' ')
+                from--;
+            while (from > 0 && (chars[from - 1] ?? '') !== ' ')
+                from--;
+        }
+        removePendingImagesInRange(chars, from, cursorPos);
+        editor = [...chars.slice(0, from), ...chars.slice(cursorPos)].join('');
+        cursorPos = from;
+        scheduleAtFetch();
+    };
+    const deleteAt = () => {
+        const chars = Array.from(editor);
+        if (cursorPos >= chars.length)
+            return;
+        removePendingImagesInRange(chars, cursorPos, cursorPos + 1);
+        editor = [...chars.slice(0, cursorPos), ...chars.slice(cursorPos + 1)].join('');
+        scheduleAtFetch();
+    };
+    const killToStart = () => {
+        const chars = Array.from(editor);
+        removePendingImagesInRange(chars, 0, cursorPos);
+        editor = chars.slice(cursorPos).join('');
+        cursorPos = 0;
+        scheduleAtFetch();
+    };
+    const killToEnd = () => {
+        const chars = Array.from(editor);
+        removePendingImagesInRange(chars, cursorPos, chars.length);
+        editor = chars.slice(0, cursorPos).join('');
+        scheduleAtFetch();
+    };
+    const moveCursor = (delta) => {
+        cursorPos = Math.max(0, Math.min(codeLen(editor), cursorPos + delta));
+        scheduleAtFetch();
+    };
+    const moveTo = (pos) => {
+        cursorPos = Math.max(0, Math.min(codeLen(editor), pos));
+        scheduleAtFetch();
+    };
+    /** Move one word to the left (readline backward-word). */
+    const wordLeft = () => {
+        const chars = Array.from(editor);
+        let i = cursorPos;
+        while (i > 0 && (chars[i - 1] ?? '') === ' ')
+            i--;
+        while (i > 0 && (chars[i - 1] ?? '') !== ' ')
+            i--;
+        moveTo(i);
+    };
+    /** Move one word to the right (readline forward-word). */
+    const wordRight = () => {
+        const chars = Array.from(editor);
+        let i = cursorPos;
+        while (i < chars.length && (chars[i] ?? '') === ' ')
+            i++;
+        while (i < chars.length && (chars[i] ?? '') !== ' ')
+            i++;
+        moveTo(i);
+    };
+    /**
+     * The active `@path` / `@"path with spaces` token at the cursor — the
+     * simplified editor-side twin of dsh-file-reference's `activeAtToken`
+     * grammar. An `@` glued into another word (email) never triggers.
+     */
+    const activeAtToken = (text, cursor) => {
+        const chars = Array.from(text);
+        // Quoted: the last `@"` whose run to the cursor carries no closing quote.
+        for (let i = cursor - 1; i >= 0; i--) {
+            const ch = chars[i] ?? '';
+            if (ch === '"')
+                break;
+            if (ch === '@' && (chars[i + 1] ?? '') === '"') {
+                return { start: i, query: chars.slice(i + 2, cursor).join(''), quoted: true };
+            }
+        }
+        // Unquoted: a run of non-space chars back to an `@` at a token boundary.
+        let begin = cursor;
+        while (begin > 0 && (chars[begin - 1] ?? '') !== ' ')
+            begin--;
+        if (begin < cursor && chars[begin] === '@' && (begin === 0 || (chars[begin - 1] ?? ' ') === ' ')) {
+            return { start: begin, query: chars.slice(begin + 1, cursor).join(''), quoted: false };
+        }
+        return undefined;
+    };
+    /** The insertion value for a completed candidate (kernel grammar twin). */
+    const formatFileMention = (candidate) => {
+        const quoted = /\s/.test(candidate.path);
+        if (candidate.kind === 'directory') {
+            const body = candidate.path.endsWith('/') ? candidate.path : candidate.path + '/';
+            return quoted ? `@"${body}` : '@' + body;
+        }
+        return quoted ? `@"${candidate.path}"` : '@' + candidate.path;
+    };
+    const currentAtMenu = () => {
+        if (picker || !atMenu || atMenu.items.length === 0)
+            return null;
+        return { items: atMenu.items, index: Math.max(0, Math.min(atMenu.items.length - 1, atIndex)) };
+    };
+    /** Shallow local scan fallback when `fileReferences` is not mounted. */
+    const localFileCandidates = (query) => {
+        const lowered = query.toLowerCase().replaceAll('\\', '/');
+        const slash = lowered.lastIndexOf('/');
+        const dir = slash === -1 ? process.cwd() : resolve(process.cwd(), query.slice(0, slash + 1));
+        const base = slash === -1 ? lowered : lowered.slice(slash + 1);
+        let entries;
+        try {
+            entries = readdirSync(dir, { withFileTypes: true });
+        }
+        catch {
+            return [];
+        }
+        const out = [];
+        for (const entry of entries) {
+            if (entry.name.startsWith('.'))
+                continue;
+            const name = entry.name.toLowerCase();
+            if (base !== '' && !name.startsWith(base))
+                continue;
+            out.push({ path: (slash === -1 ? '' : query.slice(0, slash + 1)) + entry.name, kind: entry.isDirectory() ? 'directory' : 'file' });
+            if (out.length >= 50)
+                break;
+        }
+        return out;
+    };
+    const fetchAt = async (query, seq) => {
+        let candidates = [];
+        const service = agent ? getFileReferences() : undefined;
+        if (service && agent) {
+            try {
+                candidates = await service.list(agent, query, new AbortController().signal);
+            }
+            catch {
+                candidates = [];
+            }
+        }
+        else {
+            candidates = localFileCandidates(query);
+        }
+        if (seq !== atFetchSeq)
+            return;
+        atCandidates.length = 0;
+        atCandidates.push(...candidates);
+        if (!activeAtToken(editor, cursorPos) || candidates.length === 0) {
+            atMenu = null;
+            return;
+        }
+        atMenu = openPicker('文件', candidates.slice(0, 8).map((candidate) => itemOf(candidate.path + (candidate.kind === 'directory' ? '/' : ''), candidate.path, candidate.kind === 'directory' ? '目录' : undefined)));
+        atIndex = 0;
+    };
+    /** Debounced re-fetch of candidates for the live `@` token. */
+    const scheduleAtFetch = () => {
+        const token = activeAtToken(editor, cursorPos);
+        if (!token) {
+            atMenu = null;
+            atDoneQuery = null;
+            return;
+        }
+        if (token.query === atDoneQuery) {
+            // Just completed with a file candidate — keep the menu closed until
+            // the query changes (typing/deleting reopens it naturally).
+            atMenu = null;
+            return;
+        }
+        atDoneQuery = null;
+        if (token.query === atQueryKey && atMenu !== null)
+            return;
+        atQueryKey = token.query;
+        const seq = ++atFetchSeq;
+        if (atTimer !== null)
+            clearTimeout(atTimer);
+        atTimer = setTimeout(() => {
+            atTimer = null;
+            void fetchAt(token.query, seq);
+        }, 120);
+    };
+    /** Replace the live `@` token with the highlighted candidate. */
+    const completeAt = () => {
+        const menu = currentAtMenu();
+        if (!menu)
+            return false;
+        const token = activeAtToken(editor, cursorPos);
+        const item = menu.items[menu.index];
+        const candidate = atCandidates[menu.index];
+        if (!token || !item || !candidate) {
+            atMenu = null;
+            return true;
+        }
+        const mention = Array.from(formatFileMention(candidate));
+        const chars = Array.from(editor);
+        removePendingImagesInRange(chars, token.start, cursorPos);
+        editor = [...chars.slice(0, token.start), ...mention, ...chars.slice(cursorPos)].join('');
+        cursorPos = token.start + mention.length;
+        atMenu = null;
+        atQueryKey = '\u0000reset';
+        // Files finish the mention; suppress the immediate re-fetch so Enter
+        // submits instead of re-completing the same token (directories keep
+        // enumerating inside).
+        atDoneQuery = candidate.kind === 'directory' ? null : candidate.path;
+        scheduleAtFetch();
+        return true;
+    };
+    /** Clear the editor state (Esc): text, cursor, menus, pending images. */
+    const resetEditor = () => {
+        editor = '';
+        cursorPos = 0;
+        menuIndex = 0;
+        atMenu = null;
+        historyIndex = null;
+        pendingImages.length = 0;
+    };
+    // ── prompt history recall (↑ on an empty editor) ──────────────────────────
+    const historyRecall = (delta) => {
+        if (promptHistory.length === 0)
+            return;
+        if (historyIndex === null) {
+            if (editor !== '' || delta === 1)
+                return;
+            historyIndex = promptHistory.length - 1;
+        }
+        else {
+            const next = historyIndex + delta;
+            if (next < 0)
+                return;
+            if (next >= promptHistory.length) {
+                historyIndex = null;
+                editor = '';
+                cursorPos = 0;
+                pendingImages.length = 0;
+                return;
+            }
+            historyIndex = next;
+        }
+        const entry = historyIndex !== null ? promptHistory[historyIndex] : undefined;
+        editor = entry ?? '';
+        cursorPos = codeLen(editor);
+        // History entries are text-only; drop any inline image tokens that were
+        // pending so the editor and pendingImages never drift apart.
+        pendingImages.length = 0;
+        menuIndex = 0;
+    };
+    // ── image attachments (kernel `attachments` seam, dsh-attachment) ─────────
+    const IMAGE_MEDIA_TYPES = {
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.webp': 'image/webp',
+        '.gif': 'image/gif',
+    };
+    const imageMediaTypeOf = (path) => {
+        const dot = path.toLowerCase().lastIndexOf('.');
+        return dot === -1 ? undefined : IMAGE_MEDIA_TYPES[path.slice(dot)];
+    };
+    function looksLikeImagePath(text) {
+        const trimmed = text.trim();
+        // Windows Explorer 复制文件后粘贴进终端，路径常带引号（尤其含空格时）；
+        // 去掉首尾引号再判断，否则“粘贴图片路径”会完全没反应。
+        const unquoted = trimmed.replace(/^"(.*)"$/, '$1').trim();
+        const lower = unquoted.toLowerCase();
+        const isImage = lower.endsWith('.png') ||
+            lower.endsWith('.jpg') ||
+            lower.endsWith('.jpeg') ||
+            lower.endsWith('.webp') ||
+            lower.endsWith('.gif');
+        if (!isImage)
+            return false;
+        // 无空格路径直接收；带空格路径必须原本带引号，避免把普通句子误判成图片。
+        return !/\s/.test(unquoted) || /^".*"$/.test(trimmed);
+    }
+    /** Expand `~` and make relative paths cwd-absolute. */
+    function resolvePath(raw) {
+        const home = process.env['USERPROFILE'] ?? process.env['HOME'] ?? '';
+        const expanded = home !== '' && (raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\')) ? join(home, raw.slice(1)) : raw;
+        return isAbsolute(expanded) ? expanded : resolve(process.cwd(), expanded);
+    }
+    /** Read, admit, and durably store one image; it rides the NEXT message. */
+    const attachImageFile = async (rawPath) => {
+        const attachments = getAttachments();
+        if (!attachments) {
+            channel.pushSystem('attachments 服务未挂载：无法附加图片（内核需挂载 dsh-attachment-local）');
+            return;
+        }
+        const abs = resolvePath(rawPath.replace(/^"|"$/g, '').trim());
+        const mediaType = imageMediaTypeOf(abs);
+        if (!mediaType) {
+            channel.pushSystem(`不支持的图片格式：${basename(abs)}（支持 png/jpg/webp/gif）`);
+            return;
+        }
+        let data;
+        try {
+            data = readFileSync(abs);
+        }
+        catch (error) {
+            channel.pushSystem(`读取图片失败：${basename(abs)}（${error instanceof Error ? error.message : String(error)}）`);
+            return;
+        }
+        const limits = attachments.imageLimits;
+        if (data.length > limits.maxImageBytes) {
+            channel.pushSystem(`图片过大：${basename(abs)} 超出单图上限（${Math.round(limits.maxImageBytes / 1048576)} MiB）`);
+            return;
+        }
+        if (pendingImages.length >= limits.maxImagesPerMessage) {
+            channel.pushSystem(`图片数量已达上限（${limits.maxImagesPerMessage}）`);
+            return;
+        }
+        try {
+            const ref = await attachments.saveImage({ data: new Uint8Array(data), mediaType, name: basename(abs) });
+            pendingImages.push({ ref, label: ref.name ?? basename(abs) });
+            insertImageToken();
+        }
+        catch (error) {
+            channel.pushSystem(`图片附加失败：${error instanceof Error ? error.message : String(error)}`);
+        }
+    };
+    /**
+     * Ctrl+V / Alt+V: read the clipboard via PowerShell (Windows only) — an
+     * image goes through the attachment path, an image-file path in the text
+     * clipboard attaches directly. Failures degrade to a notice; never break
+     * the TUI. Alt+V is the Windows Terminal escape hatch because it consumes
+     * Ctrl+V for its own paste.
+     */
+    const pasteClipboardImage = () => {
+        if (process.platform !== 'win32') {
+            channel.pushSystem('剪贴板图片仅支持 Windows（其他平台请用 /img <路径>）');
+            return;
+        }
+        const out = join(tmpdir(), `orca-clip-${process.pid}-${Date.now()}.png`);
+        const script = [
+            'Add-Type -AssemblyName System.Windows.Forms',
+            'Add-Type -AssemblyName System.Drawing',
+            '$img = [System.Windows.Forms.Clipboard]::GetImage()',
+            `if ($img) { $img.Save('${out.replaceAll(/\\/g, '\\\\')}', [System.Drawing.Imaging.ImageFormat]::Png); 'image' }`,
+            "else { $t = [System.Windows.Forms.Clipboard]::GetText(); if ($t) { 'text:' + $t } else { 'none' } }",
+        ].join('; ');
+        let collected = '';
+        const child = spawn('powershell.exe', ['-NoProfile', '-STA', '-NonInteractive', '-Command', script], {
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        const timer = setTimeout(() => child.kill(), 8000);
+        child.stdout.on('data', (chunk) => {
+            collected += chunk.toString('utf8');
+        });
+        child.on('error', () => {
+            clearTimeout(timer);
+            channel.pushSystem('剪贴板读取失败（powershell 不可用）；可用 /img <路径> 附加图片');
+        });
+        child.on('close', () => {
+            clearTimeout(timer);
+            const text = collected.trim();
+            if (text === 'image') {
+                void attachImageFile(out).finally(() => {
+                    try {
+                        unlinkSync(out); // temp bytes only — the durable ref stays valid
+                    }
+                    catch {
+                        // Already gone or never written — nothing to clean.
+                    }
+                });
+                return;
+            }
+            if (text.startsWith('text:')) {
+                const clipboardText = text.slice(5).trim();
+                const single = clipboardText.split(/\r?\n/)[0]?.trim() ?? '';
+                if (looksLikeImagePath(single)) {
+                    void attachImageFile(single);
+                    return;
+                }
+            }
+            channel.pushSystem('剪贴板里没有图片（复制文件或截图后再按 Ctrl+V/Alt+V；文本请用终端粘贴）');
+        });
+    };
+    /**
+     * Bracketed paste (200~ … 201~): one burst, newlines folded — a pasted
+     * image path attaches instead of landing in the prompt; terminals without
+     * the mode fall back to the submit-path detection below.
+     */
+    function handlePaste(text) {
+        const cleaned = text.replace(/\r\n?/g, ' ');
+        const trimmed = cleaned.trim();
+        if (looksLikeImagePath(trimmed)) {
+            void attachImageFile(trimmed);
+            return;
+        }
+        insertText(cleaned);
+    }
+    const keyboard = new Keyboard(stdin, (key) => {
+        // Thinking expand/collapse is a pure view toggle — works everywhere,
+        // including while a picker or the approval panel is on screen.
+        if (key.ctrl && key.name === 'o') {
+            thoughtExpanded = !thoughtExpanded;
+            return;
+        }
+        // The picker captures every key except the exit chord.
+        if (picker && classify(key) !== 'exit') {
+            handlePickerKey(key);
+            return;
+        }
+        // Ctrl+V / Alt+V: attach the clipboard image. Windows Terminal never
+        // delivers Ctrl+V to the TUI (it consumes it for bracketed paste), so
+        // Alt+V is the reliable in-app image-paste hotkey there.
+        if ((key.ctrl || key.alt) && key.name === 'v') {
+            void pasteClipboardImage();
+            return;
+        }
+        // Tab completes the inline menus (slash first, then @path; no-op
+        // without either). Shift+Tab toggles yolo (mainstream mode cycling).
+        if (key.name === 'tab' && !picker) {
+            if (key.shift) {
+                doYolo(yoloMode ? 'off' : 'on');
+                return;
+            }
+            if (!completeAt())
+                completeMenu();
+            return;
+        }
+        switch (classify(key)) {
+            case 'exit': {
+                // Double-Ctrl+C exits; the first press interrupts a running turn
+                // or clears editor state, and never kills the session by accident.
+                const now = Date.now();
+                const idleAndClean = editor === '' && cursorPos === 0 && pendingImages.length === 0 && channel.runState === 'idle';
+                if (now - lastExitAt < 1200 || idleAndClean) {
+                    const exit = ctx.get('appExit', false);
+                    if (typeof exit === 'function')
+                        exit(0);
+                    else
+                        void dispose().then(() => { process.exitCode = 0; });
+                    break;
+                }
+                lastExitAt = now;
+                if (channel.runState !== 'idle')
+                    agent?.cancel({ kind: 'user' });
+                else
+                    resetEditor();
+                channel.pushSystem('再按一次 Ctrl+C 退出（Ctrl+C 已打断/清空）');
+                break;
+            }
+            case 'cancel': {
+                if (pendingQuestion) {
+                    cancelPendingQuestion();
+                    resetEditor();
+                    break;
+                }
+                if (editor || cursorPos !== 0 || pendingImages.length > 0) {
+                    resetEditor();
+                    break;
+                }
+                if (picker) {
+                    // Approval Esc is handled inside handlePickerKey (explicit
+                    // reject); other pickers just close here.
+                    handlePickerKey(key);
+                    break;
+                }
+                // Double-Esc on an empty idle editor = rewind to the previous turn
+                // (pi /tree + kimi /undo spirit). Single Esc still cancels the turn.
+                const now = Date.now();
+                const doubleEsc = now - lastEscAt < 600;
+                lastEscAt = now;
+                if (doubleEsc && channel.runState === 'idle') {
+                    void doRewind();
+                }
+                else {
+                    agent?.cancel({ kind: 'user' });
+                }
+                break;
+            }
+            case 'submit': {
+                // Agent-initiated question: capture the answer instead of sending.
+                if (pendingQuestion) {
+                    const answer = editor.trim();
+                    const forceCustom = questionCustomMode;
+                    const baseSelected = questionDraftSelected;
+                    resetEditor();
+                    questionCustomMode = false;
+                    questionDraftSelected = [];
+                    answerCurrentQuestion(answer, forceCustom, baseSelected);
+                    break;
+                }
+                // A visible @ menu completes first; Enter never submits through it.
+                if (completeAt())
+                    break;
+                const { text: submitted, images } = collectSubmission();
+                const text = submitted;
+                // Partial slash input completes from the menu first (kimi behavior);
+                // a second Enter dispatches the completed command.
+                if (text.startsWith('/') && !text.includes(' ') && !picker) {
+                    const slash = parseSlash(text);
+                    if (slash && !findSlash(slash.name)) {
+                        if (completeMenu())
+                            break;
+                    }
+                }
+                // Detach the pending images BEFORE resetEditor wipes them — the
+                // refs must ride THIS message, and Esc-cancel still clears the
+                // rest of the editor state.
+                resetEditor();
+                historyIndex = null;
+                if (submitted || images.length > 0) {
+                    if (submitted && !submitted.startsWith('/')) {
+                        promptHistory.push(submitted);
+                        if (promptHistory.length > 100)
+                            promptHistory.shift();
+                    }
+                    submit(submitted, images);
+                }
+                break;
+            }
+            case 'backspace': {
+                if (key.ctrl)
+                    deleteBefore(true);
+                else
+                    deleteBefore();
+                break;
+            }
+            case 'text': {
+                insertText(key.sequence);
+                break;
+            }
+            case 'navigate': {
+                if (key.name === 'up' || key.name === 'down') {
+                    const atState = currentAtMenu();
+                    const menu = currentMenu();
+                    if (atState && atState.items.length > 1) {
+                        const delta = key.name === 'down' ? 1 : -1;
+                        atIndex = (atState.index + delta + atState.items.length) % atState.items.length;
+                    }
+                    else if (menu && menu.items.length > 1) {
+                        const delta = key.name === 'down' ? 1 : -1;
+                        menuIndex = (menu.index + delta + menu.items.length) % menu.items.length;
+                    }
+                    else if (key.name === 'up') {
+                        historyRecall(-1);
+                    }
+                    else if (historyIndex !== null) {
+                        historyRecall(1);
+                    }
+                    break;
+                }
+                if (key.name === 'left') {
+                    if (key.ctrl)
+                        wordLeft();
+                    else
+                        moveCursor(-1);
+                }
+                else if (key.name === 'right') {
+                    if (key.ctrl)
+                        wordRight();
+                    else
+                        moveCursor(1);
+                }
+                else if (key.name === 'home') {
+                    moveTo(0);
+                }
+                else if (key.name === 'end') {
+                    moveTo(codeLen(editor));
+                }
+                else if (key.name === 'delete') {
+                    deleteAt();
+                }
+                break;
+            }
+            case 'ignore': {
+                if (!key.ctrl || key.alt)
+                    break;
+                switch (key.name) {
+                    case 'a':
+                        moveTo(0);
+                        break;
+                    case 'e':
+                        moveTo(codeLen(editor));
+                        break;
+                    case 'k':
+                        killToEnd();
+                        break;
+                    case 'u':
+                        killToStart();
+                        break;
+                    case 'w':
+                        deleteBefore(true);
+                        break;
+                }
+                break;
+            }
+        }
+    }, handlePaste);
+    let flushedSealed = 0;
+    let flushedLine = 0;
+    let lastFlushWidth = 0;
+    let welcomed = false;
+    let lastRouteKey = '';
+    // Visible transcript rows at the head of the last live frame — kept on exit
+    // so recent history survives instead of being cleared with the chrome.
+    let lastTranscriptKeep = 0;
+    // Live-pinned notices (welcome card + route slim lines): built once at
+    // One-time notices are CHANNEL rows now (M8 unified pipeline): the
+    // welcome card and the connect-time route line are pushed PINNED — they
+    // hold the channel seal until the first turn/start, then stay in the live
+    // sliding window (visible) until they age out into scrollback in log order.
+    // Mid-session route changes are unpinned and age out the same way once the
+    // viewport overflows (the footer always shows the live route). Inline and
+    // fullscreen share the same path; the painter guarantees no loss on either.
+    const render = () => {
+        const fullscreen = config.fullscreen === true;
+        const route = selection ?? channel.route;
+        const cwd = process.cwd();
+        const title = channel.title ?? safeTitleGetCached();
+        // A session switch cleared the channel rows out from under the flush
+        // cursor — rows pushed AFTER the clear would fall between the stale
+        // cursor and the fresh seal and never reach the screen.
+        if (flushedSealed > channel.rows.length) {
+            flushedSealed = 0;
+            flushedLine = 0;
+        }
+        const frameWidth = stdout.columns ?? 80;
+        // Rewrap invalidates line offsets: snap to the row start (rare, brief
+        // duplication of a partial row across the resize is acceptable).
+        if (lastFlushWidth !== 0 && frameWidth !== lastFlushWidth)
+            flushedLine = 0;
+        lastFlushWidth = frameWidth;
+        if (!welcomed && agent) {
+            welcomed = true;
+            const routeModel = route ? `${route.provider}/${route.model}${route.reasoningEffort ? `(${route.reasoningEffort})` : ''}` : null;
+            channel.pushRaw(welcomeCard(process.cwd(), agent.session.id, routeModel, stdout.columns ?? 80, currentOrcaVersion()), true);
+            if (route) {
+                channel.pushRaw([routeLine(route)], true);
+                lastRouteKey = routeKey(route);
+            }
+        }
+        else if (welcomed && route) {
+            const key = routeKey(route);
+            if (key !== lastRouteKey) {
+                lastRouteKey = key;
+                channel.pushRaw([routeLine(route)]);
+            }
+        }
+        const frame = buildFrame({
+            channel,
+            sealedFrom: flushedSealed,
+            sealedFromLine: flushedLine,
+            editorText: editor,
+            editorCursor: cursorPos,
+            attachments: [], // images are inline IMAGE_SENTINEL tokens in editorText
+            atMenu: currentAtMenu(),
+            width: frameWidth,
+            height: stdout.rows ?? 24,
+            anchorChrome: true,
+            fullscreen,
+            cwd,
+            sessionId: agent?.session.id ?? null,
+            route,
+            usage: channel.usage,
+            now: Date.now(),
+            picker,
+            preset: livePreset,
+            commandMenu: currentMenu(),
+            thoughtExpanded,
+            connecting: agent === null,
+            title,
+            policy: approvalPolicy,
+            yolo: yoloMode,
+            planMode,
+            askMode,
+            branch: gitBranch(cwd),
+            nerdFont,
+        });
+        renderer.render(frame.live, frame.stream, frame.cursor);
+        // Advance only past lines the frame actually sedimented. Unflushed sealed
+        // lines stay in the live window (visible) and age out a few lines per
+        // tick — the 1:1 squeeze instead of a whole-row jump.
+        flushedSealed = Math.max(0, Math.min(frame.nextSealedFrom, channel.rows.length));
+        flushedLine = flushedSealed !== frame.nextSealedFrom ? 0 : Math.max(0, frame.nextSealedFromLine);
+        if (flushedSealed >= channel.rows.length)
+            flushedLine = 0;
+        lastTranscriptKeep = config.fullscreen === true ? 0 : Math.max(0, frame.transcriptLen);
+    };
+    // ~30fps render tick; the diff painter collapses no-op frames to zero
+    // writes, so a fixed tick is cheap even while idle.
+    const tick = setInterval(() => {
+        try {
+            render();
+        }
+        catch (error) {
+            dbg(`render 失败：${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+        }
+    }, 33);
+    // Own the screen: clear the viewport so orca starts from a clean slate
+    // (shell residue stays in scrollback, one scroll away). In fullscreen
+    // mode take the alternate buffer instead — the pre-orca screen is
+    // restored verbatim on exit. Bracketed paste (2004) is enabled so pastes
+    // arrive as one 200~/201~ burst instead of a keystroke replay.
+    stdout.write((config.fullscreen ? '\x1b[?1049h' : '') + '\x1b[2J\x1b[H\x1b[?2004h');
+    keyboard.start();
+    void runSessionTask(start);
+    const dispose = () => {
+        if (disposeTask)
+            return disposeTask;
+        disposed = true;
+        try{detachWatch();}catch{}
+        sessionAbort.abort();
+        clearInterval(tick);
+        if (atTimer !== null)
+            clearTimeout(atTimer);
+        atFetchSeq++;
+        keyboard.stop();
+        // Inline keeps the visible transcript tail; only the spacer/chrome below
+        // it is cleared. Fullscreen restores the main screen (alt content is
+        // discarded by the terminal itself).
+        renderer.disposeKeeping(lastTranscriptKeep);
+        if (config.fullscreen)
+            stdout.write('\x1b[?1049l');
+        stdout.write('\x1b[?2004l');
+        // Unblock any pending approval asks — late answers are discarded by the
+        // service once the signal fires, but our promise must still settle.
+        for (const disposeListener of listenerDisposers)
+            disposeListener();
+        restoreLog();
+        disposeTask = Promise.allSettled([releaseAgent(), sessionTask]).then(() => { });
+        return disposeTask;
+    };
+    return dispose; })();
+ if(typeof previousTeardown==="function"){return boot.then(dispose=>async()=>{try{await previousTeardown();await dispose();}catch(e){injected.fail?.(e);}});}return boot;
+}
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+function loadingItems() {
+    return [{ value: '', label: '加载中…', disabled: true }];
+}
+function itemOf(label, value, hint) {
+    return hint === undefined ? { value, label } : { value, label, hint };
+}
+/** The kernel brands `session-<uuid>` strings as SessionId — compile-time only. */
+function mintSessionId() {
+    return `session-${randomUUID()}`;
+}
+/**
+ * Build the `UserMessage` the kernel's `followup`/`steer` expect: identified
+ * content blocks plus the supplying source. Plain structural object — the
+ * kernel validates lossless JSON at the append boundary, brands are
+ * compile-time only. Pending images ride as durable `image` blocks after the
+ * text block (dsh-llm `ImageBlock`).
+ */
+function buildUserMessage(text, images = []) {
+    const content = [];
+    if (text !== '' || images.length === 0)
+        content.push({ type: 'text', text });
+    for (const attachment of images)
+        content.push({ type: 'image', attachment });
+    return {
+        id: `msg-${randomUUID()}`,
+        role: 'user',
+        content,
+        source: { kind: 'user' },
+    };
+}
+function recordOf(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+        ? value
+        : undefined;
+}
+function shortSessionLabel(id) {
+    return id.length > 18 ? '..' + id.slice(-12) : id;
+}
+function shortPath(cwd) {
+    const home = process.env['USERPROFILE'] ?? process.env['HOME'] ?? '';
+    const display = home && cwd.startsWith(home) ? '~' + cwd.slice(home.length) : cwd;
+    return display.replaceAll('\\', '/');
+}
+function formatTime(epochMs) {
+    if (!Number.isFinite(epochMs) || epochMs <= 0)
+        return '';
+    const date = new Date(epochMs);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+/** Override point for tests — the harness sandboxes this to a temp file. */
+function lastSessionFile() {
+    const override = process.env['ORCA_LAST_SESSION_FILE'];
+    if (override)
+        return override;
+    const home = process.env['USERPROFILE'] ?? process.env['HOME'] ?? '';
+    return join(home, '.dsh', 'orca-last-session.json');
+}
+/** Best-effort read of the last live session marker (null on any failure). */
+function readLastSession() {
+    try {
+        const parsed = JSON.parse(readFileSync(lastSessionFile(), 'utf8'));
+        const record = recordOf(parsed);
+        const pid = record?.['pid'];
+        const sessionId = record?.['sessionId'];
+        if (typeof pid === 'number' && Number.isInteger(pid) && typeof sessionId === 'string' && sessionId !== '') {
+            return { pid, sessionId };
+        }
+        return null;
+    }
+    catch {
+        return null;
+    }
+}
+/** Best-effort write of the last live session marker (never throws). */
+function writeLastSession(sessionId) {
+    try {
+        writeFileSync(lastSessionFile(), JSON.stringify({ pid: process.pid, sessionId }));
+    }
+    catch {
+        // Marker loss only costs a silent remount, never the session.
+    }
+}
+/** Local Orca UI settings file (command-persisted, best-effort). */
+function orcaSettingsFile() {
+    const override = process.env['ORCA_SETTINGS_FILE'];
+    if (override)
+        return override;
+    const home = process.env['USERPROFILE'] ?? process.env['HOME'] ?? '';
+    return join(home, '.dsh', 'orca-settings.json');
+}
+function readOrcaSettings() {
+    try {
+        const parsed = JSON.parse(readFileSync(orcaSettingsFile(), 'utf8'));
+        const record = recordOf(parsed);
+        if (!record)
+            return {};
+        const nerdFont = record['nerdFont'];
+        return typeof nerdFont === 'boolean' ? { nerdFont } : {};
+    }
+    catch {
+        return {};
+    }
+}
+function writeOrcaSettings(settings) {
+    try {
+        writeFileSync(orcaSettingsFile(), JSON.stringify(settings));
+    }
+    catch {
+        // Best-effort: the in-session toggle still works even if persistence fails.
+    }
+}
+channelBridge.setNativeWatch(ch=>{
+ if(!ch||typeof ch.ingest!=="function"||typeof ch.appendChunk!=="function")throw new TypeError("Installed original channel required");
+ const original=ch.ingest;
+ return callback=>{
+  if(typeof callback!=="function")throw new TypeError("Channel event observer required");
+  if(active.has(ch))throw new Error("This channel already has an observer");
+  active.add(ch);
+  const ingest=function(event){const result=original.call(this,event);callback(this,event);return result;};
+  Object.defineProperty(ch,"ingest",{configurable:true,enumerable:false,writable:true,value:ingest});
+  return()=>{if(!active.has(ch))return;active.delete(ch);if(ch.ingest===ingest){if(Object.prototype.hasOwnProperty.call(ch,"ingest"))delete ch.ingest;else throw new Error("Cannot restore native channel");}};
+ };
+});
+function defaultDeps() {
+    return {
+        stdout: () => process.stdout,
+        stdin: () => process.stdin,
+    };
+}
+
+
+export {nativeDeps,runNativeView as nativeBootstrap};
+export default runNativeView;

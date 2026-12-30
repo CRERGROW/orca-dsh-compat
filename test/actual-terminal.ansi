@@ -1,0 +1,163 @@
+CURRENT 2026-12-30T19:35:26.763Z
+[1t[c[?1004h[?9001hdsh: warning: 17 entries did not activate
+hmr (@deepseek-ai/dsh-hmr): failed to import: Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@babel/code-frame' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-hmr\lib\index.js
+    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:331:9)
+    at packageResolve (node:internal/modules/esm/resolve:784:25)
+    at moduleResolve (node:internal/modules/esm/resolve:873:18)
+    at defaultResolve (node:internal/modules/esm/resolve:1006:11)
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:705:20)
+    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:725:38)
+    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:763:56)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2318:77
+    at adapted (file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2249:80)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2308:19
+typert-loader (@deepseek-ai/dsh-typert-loader): AggregateError: typert-loader: 12 typert contributor(s) failed to register:
+  - typert-loader: @deepseek-ai/dsh-llm exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-llm\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-protocol\lib\types\remote-info.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-llm\lib\typert.host.js
+  - typert-loader: @deepseek-ai/dsh-api-remote-access exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-api-remote-access\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-api-remote-access\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+  - typert-loader: @deepseek-ai/dsh-user-questions exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-user-questions\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-user-questions\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+  - typert-loader: @deepseek-ai/dsh-deepseek-account exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-deepseek-account\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-protocol\lib\types\remote-info.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-deepseek-account\lib\typert.host.js
+  - typert-loader: @deepseek-ai/dsh-agent-preset-registry exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-agent-preset-registry\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-protocol\lib\types\remote-info.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-agent-preset-registry\lib\typert.host.js
+  - typert-loader: @deepseek-ai/dsh-permission-presets exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-permission-presets\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-permission-presets\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+  - typert-loader: @deepseek-ai/dsh-commands exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-commands\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-commands\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+  - typert-loader: @deepseek-ai/dsh-command-feedback exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-command-feedback\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-command-feedback\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+  - typert-loader: @deepseek-ai/dsh-goal exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-goal\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-goal\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+  - typert-loader: @deepseek-ai/dsh-subagent exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-subagent\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-subagent\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+  - typert-loader: @deepseek-ai/dsh-agent-team exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-agent-team\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-agent-team\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+  - typert-loader: @deepseek-ai/dsh-web exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-web\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-web\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+    at Object.apply [as callback] (file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:357:33)
+    at async Fiber._reload (file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/cordis/lib/index.js:741:41)
+Error: typert-loader: @deepseek-ai/dsh-llm exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-llm\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-protocol\lib\types\remote-info.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-llm\lib\typert.host.js
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:287:11
+Error: typert-loader: @deepseek-ai/dsh-api-remote-access exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-api-remote-access\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-api-remote-access\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:287:11
+Error: typert-loader: @deepseek-ai/dsh-user-questions exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-user-questions\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-user-questions\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:287:11
+Error: typert-loader: @deepseek-ai/dsh-deepseek-account exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-deepseek-account\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-protocol\lib\types\remote-info.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-deepseek-account\lib\typert.host.js
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:287:11
+Error: typert-loader: @deepseek-ai/dsh-agent-preset-registry exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-agent-preset-registry\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-protocol\lib\types\remote-info.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-agent-preset-registry\lib\typert.host.js
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:287:11
+Error: typert-loader: @deepseek-ai/dsh-permission-presets exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-permission-presets\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-permission-presets\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:287:11
+Error: typert-loader: @deepseek-ai/dsh-commands exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-commands\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-commands\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:287:11
+Error: typert-loader: @deepseek-ai/dsh-command-feedback exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-command-feedback\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-command-feedback\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:287:11
+Error: typert-loader: @deepseek-ai/dsh-goal exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-goal\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-goal\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:287:11
+Error: typert-loader: @deepseek-ai/dsh-subagent exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-subagent\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-subagent\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:287:11
+Error: typert-loader: @deepseek-ai/dsh-agent-team exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-agent-team\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-agent-team\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:287:11
+Error: typert-loader: @deepseek-ai/dsh-web exports "./typert" but importing C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-web\lib\typert.host.js failed: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-web\lib\typert.host.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-typert-loader\lib\index.js
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-typert-loader/lib/index.js:287:11
+llm-pi-ai (@deepseek-ai/dsh-llm-pi-ai): failed to import: Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@earendil-works/pi-ai' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-llm-pi-ai\lib\index.js
+    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:331:9)
+    at packageResolve (node:internal/modules/esm/resolve:784:25)
+    at moduleResolve (node:internal/modules/esm/resolve:873:18)
+    at defaultResolve (node:internal/modules/esm/resolve:1006:11)
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:705:20)
+    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:725:38)
+    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:763:56)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2318:77
+    at adapted (file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2249:80)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2308:19
+session-persistence-jsonl (@deepseek-ai/dsh-session-persistence-jsonl): failed to import: Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'p-limit' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-session-persistence-jsonl\lib\index.js
+    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:331:9)
+    at packageResolve (node:internal/modules/esm/resolve:784:25)
+    at moduleResolve (node:internal/modules/esm/resolve:873:18)
+    at defaultResolve (node:internal/modules/esm/resolve:1006:11)
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:705:20)
+    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:725:38)
+    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:763:56)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2318:77
+    at adapted (file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2249:80)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2308:19
+session-search-sqlite (@deepseek-ai/dsh-session-search-sqlite): failed to import: Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'unicode-case-folding' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-session-search-sqlite\lib\index.js
+    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:331:9)
+    at packageResolve (node:internal/modules/esm/resolve:784:25)
+    at moduleResolve (node:internal/modules/esm/resolve:873:18)
+    at defaultResolve (node:internal/modules/esm/resolve:1006:11)
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:705:20)
+    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:725:38)
+    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:763:56)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2318:77
+    at adapted (file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2249:80)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2308:19
+otel (@deepseek-ai/dsh-otel): failed to import: Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@opentelemetry/api-logs' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-otel\lib\index.js
+    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:331:9)
+    at packageResolve (node:internal/modules/esm/resolve:784:25)
+    at moduleResolve (node:internal/modules/esm/resolve:873:18)
+    at defaultResolve (node:internal/modules/esm/resolve:1006:11)
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:705:20)
+    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:725:38)
+    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:763:56)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2318:77
+    at adapted (file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2249:80)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2308:19
+subprocess (@deepseek-ai/dsh-subprocess-local): failed to import: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-subprocess\lib\control.js' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-subprocess-local\lib\runner-launch-2f_K_dxk.js
+    at finalizeResolution (node:internal/modules/esm/resolve:272:11)
+    at moduleResolve (node:internal/modules/esm/resolve:879:10)
+    at defaultResolve (node:internal/modules/esm/resolve:1006:11)
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:705:20)
+    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:725:38)
+    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:763:56)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2318:77
+    at adapted (file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2249:80)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2308:19
+    at ModuleLoader.wrapped [as resolveSync] (file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2326:8)
+cli-account (@deepseek-ai/dsh-cli-account): pending (waiting for service: subprocess)
+pwsh-sandbox (@deepseek-ai/dsh-pwsh-sandbox): pending (waiting for service: subprocess)
+permission (@deepseek-ai/dsh-permission-presets): pending (waiting for service: shell)
+tool-pwsh (@deepseek-ai/dsh-tool-pwsh): pending (waiting for service: shell)
+tool-fs-search (@deepseek-ai/dsh-tool-fs-search): pending (waiting for service: subprocess)
+agent-team (@deepseek-ai/dsh-agent-team): pending (waiting for service: sessionPersistence)
+tool-agent-team (@deepseek-ai/dsh-tool-agent-team): pending (waiting for service: agentTeams)
+ptc-runtime (@deepseek-ai/dsh-ptc-runtime-node): pending (waiting for service: subprocess)
+session-checkpoint-policy (@deepseek-ai/dsh-session-checkpoint-policy): pending (waiting for service: sessionPersistence)
+tool-web (@deepseek-ai/dsh-tool-web): failed to import: Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@joplin/turndown-plugin-gfm' imported from C:\Users\許正岡\AppData\Local\Temp\orca-base-run-final\node_modules\@deepseek-ai\dsh-tool-web\lib\index.js
+    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:331:9)
+    at packageResolve (node:internal/modules/esm/resolve:784:25)
+    at moduleResolve (node:internal/modules/esm/resolve:873:18)
+    at defaultResolve (node:internal/modules/esm/resolve:1006:11)
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:705:20)
+    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:725:38)
+    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:763:56)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2318:77
+    at adapted (file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2249:80)
+    at file:///C:/Users/%E8%A8%B1%E6%AD%A3%E5%B2%A1/AppData/Local/Temp/orca-base-run-final/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2308:19
+[2J[H[?2004h[?2026h[1;1H[2K
+[2;1H[2K [38;5;244m  session 已连接：session-1c05d2e1-a6d2-420c-9d8b-fec8f7d9a00c[39m 
+[3;1H[2K
+[4;1H[2K[38;5;75m╭[39m──────────────────────────────────────────────────────────────────────────────────────────────────────────────[38;5;75m╮[39m
+[5;1H[2K[38;5;75m│[39m                                                                                                              [38;5;75m│[39m
+[6;1H[2K[38;5;75m│[39m 🐋  [1;38;5;75m✦ orca[39m[22m                                                                                                   [38;5;75m│[39m
+[7;1H[2K[38;5;75m│[39m     [38;5;242mDeepSeek Harness 终端前端[39m                                                                                [38;5;75m│[39m
+[8;1H[2K[38;5;75m│[39m                                                                                                              [38;5;75m│[39m
+[9;1H[2K[38;5;75m│[39m [1;38;5;255m[38;5;242mDirectory:[39m[39m[22m  C:/Users/許正岡/AppData/Local/Temp/orca-base-run-final                                           [38;5;75m│[39m
+[10;1H[2K[38;5;75m│[39m [1;38;5;255m[38;5;242mSession:[39m[39m[22m    ..fec8f7d9a00c                                                                                   [38;5;75m│[39m
+[11;1H[2K[38;5;75m│[39m [1;38;5;255m[38;5;242mModel:[39m[39m[22m      deepseek-account/deepseek-flash                                                                  [38;5;75m│[39m
+[12;1H[2K[38;5;75m│[39m [1;38;5;255m[38;5;242mVersion:[39m[39m[22m    0.2.0                                                                                            [38;5;75m│[39m
+[13;1H[2K[38;5;75m│[39m                                                                                                              [38;5;75m│[39m
+[14;1H[2K[38;5;75m╰[39m──────────────────────────────────────────────────────────────────────────────────────────────────────────────[38;5;75m╯[39m
+[15;1H[2K
+[16;1H[2K[38;5;79m↳ 模型 deepseek-account/deepseek-flash[39m
+[17;1H[2K
+[18;1H[2K
+[19;1H[2K
+[20;1H[2K
+[21;1H[2K
+[22;1H[2K
+[23;1H[2K
+[24;1H[2K
+[25;1H[2K
+[26;1H[2K
+[27;1H[2K
+[28;1H[2K
+[29;1H[2K
+[30;1H[2K
+[31;1H[2K[38;5;75m╭[39m──────────────────────────────────────────────────────────────────────────────────────────────────────────────[38;5;75m╮[39m
+[32;1H[2K[38;5;75m│[39m > [2;3;38;5;242m说点什么...[39m[23m[22m                                                                                                [38;5;75m│[39m
+[33;1H[2K[38;5;75m╰[39m──────────────────────────────────────────────────────────────────────────────────────────────────────────────[38;5;75m╯[39m
+[34;1H[2K [38;5;254mdeepseek-account/deepseek-flash[39m[38;5;242m │ [39m[38;5;244mC:/Users/許正岡/AppData/Local/Temp/orca-base-run-final[39m 
+[35;1H[2K [38;5;244mEnter 发送 · /model · @文件 · Ctrl+V/Alt+V 图片 · Ctrl+O 思考 · Esc 取消 · Ctrl+C 退出[39m [32;5H[?2026l[?2026h[34;1H[2K [38;5;242m⠋ 思考中...[39m[38;5;242m │ [39m[38;5;254mdeepseek-account/deepseek-flash[39m[38;5;242m │ [39m[38;5;244mC:/Users/許正岡/AppData/Local/Temp/orca-base-run-final[39m [35;1H[2K [38;5;244mEnter 发送 · /model · @文件 · Ctrl+V/Alt+V 图片 · Ctrl+O 思考 · Esc 取消 · Ctrl+C 退出[39m [32;5H[?2026l[llm-deepseek-account] model listing from https://api.deepseek.com/models loaded 2 model(s), skipped 0 row(s)
+[?2026h[18;1H[2K [1;38;5;221m🐋 [39m[22m[1;38;5;221m你好。请只回复：原版终端已连通。[39m[22m [19;1H[2K[20;1H[2K[21;1H[2K[22;1H[2K[23;1H[2K[24;1H[2K[25;1H[2K[26;1H[2K[27;1H[2K[28;1H[2K[29;1H[2K[30;1H[2K[31;1H[2K[38;5;75m╭[39m──────────────────────────────────────────────────────────────────────────────────────────────────────────────[38;5;75m╮[39m[32;1H[2K[38;5;75m│[39m > [2;3;38;5;242m说点什么...[39m[23m[22m                                                                                                [38;5;75m│[39m[33;1H[2K[38;5;75m╰[39m──────────────────────────────────────────────────────────────────────────────────────────────────────────────[38;5;75m╯[39m[34;1H[2K [38;5;242m⠋ 思考中...[39m[38;5;242m │ [39m[38;5;254mdeepseek-account/deepseek-flash[39m[38;5;242m │ [39m[38;5;254m「你好。请只回复：原版终端已」[39m[38;5;242m │ [39m[38;5;244mC:/Users/許正岡/AppData/Local[39m[22m[23m [35;1H[2K [38;5;244mEnter 发送 · /model · @文件 · Ctrl+V/Alt+V 图片 · Ctrl+O 思考 · Esc 取消 · Ctrl+C 退出[39m [32;5H[?2026l[?2026h[34;1H[2K [38;5;242m⠋ 思考中...[39m[38;5;242m │ [39m[38;5;254mdeepseek-account/deepseek-flash[39m[38;5;242m │ [39m[38;5;254m「原版终端连通确认」[39m[38;5;242m │ [39m[38;5;244mC:/Users/許正岡/AppData/Local/Temp/orca[39m[22m[23m [35;1H[2K [38;5;244mEnter 发送 · /model · @文件 · Ctrl+V/Alt+V 图片 · Ctrl+O 思考 · Esc 取消 · Ctrl+C 退出[39m [32;5H[?2026l[?2026h[20;1H[2K [38;5;254m● [39m原版终端已连通。 [21;1H[2K[22;1H[2K [38;5;244m  ✓ 本轮 · deepseek-account/deepseek-flash · ↑170 ↓30 · ⇄3840 缓存 · 用时1.4s · 21.4 tok/s[39m [23;1H[2K[24;1H[2K[25;1H[2K[26;1H[2K[27;1H[2K[28;1H[2K[29;1H[2K[30;1H[2K[31;1H[2K[38;5;75m╭[39m──────────────────────────────────────────────────────────────────────────────────────────────────────────────[38;5;75m╮[39m[32;1H[2K[38;5;75m│[39m > [2;3;38;5;242m说点什么...[39m[23m[22m                                                                                                [38;5;75m│[39m[33;1H[2K[38;5;75m╰[39m──────────────────────────────────────────────────────────────────────────────────────────────────────────────[38;5;75m╯[39m[34;1H[2K [38;5;254mdeepseek-account/deepseek-flash[39m[38;5;242m │ [39m[38;5;254m「原版终端连通确认」[39m[38;5;242m │ [39m[38;5;244mC:/Users/許正岡/AppData/Local/Temp/orca-base-run-fina[39m[22m[23m [35;1H[2K [38;5;244mEnter 发送 · /model · @文件 · Ctrl+V/Alt+V 图片 · Ctrl+O 思考 · Esc 取消 · Ctrl+C 退出[39m                [38;5;254m↑170 ↓30[39m [32;5H[?2026l

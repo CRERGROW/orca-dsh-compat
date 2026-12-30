@@ -1,0 +1,10 @@
+# Local runtime state and secrets
+.cordis/
+node_modules/
+.dsh/
+*.log
+*.ansi.tmp
+.env
+.env.*
+*.private.*
+credentials*
